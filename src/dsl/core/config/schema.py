@@ -162,6 +162,10 @@ class EventSpec(BaseModel):
             x is not None
             for x in (self.rate, self.at, self.per_fold, self.count)
         )
+        # `count` with `at`: the listed periods plus that many random ones,
+        # so a probe can take away one known firing of an ordinary event.
+        if self.count is not None and self.at is not None:
+            given -= 1
         if given != 1:
             raise ValueError(
                 "an event needs exactly one of 'rate' (fires randomly), 'at' "
@@ -175,7 +179,7 @@ class EventSpec(BaseModel):
                 "'min_gap' and 'between' only apply to an event with 'count'."
             )
         if self.months is not None:
-            if self.at is not None or self.per_fold is not None:
+            if (self.at is not None and self.count is None) or self.per_fold is not None:
                 raise ValueError(
                     "'months' only applies to an event with 'rate' or "
                     "'count'; 'at' and 'per_fold' already name the periods."
@@ -250,8 +254,11 @@ class EventSpec(BaseModel):
             allowed = np.isin(months, self.months)
         if self.count is not None:
             if self.months is None:
-                return self._draw_count(n_total, rng)
-            return self._draw_count_in(allowed, rng)
+                mask = self._draw_count(n_total, rng)
+            else:
+                mask = self._draw_count_in(allowed, rng)
+            mask[self.at or []] = True
+            return mask
         if self.at is not None:
             mask = np.zeros(n_total, dtype=bool)
             mask[self.at] = True
@@ -367,6 +374,9 @@ class EventEffectSpec(BaseModel):
     # differs.
     multiplier: float | RangeSpec | None = None
     add: float | RangeSpec | None = None
+    # On a count series: this many times as many cases. Resolved into `add`
+    # on the logit scale when the series is read, exact at median_rate.
+    ratio: float | None = Field(default=None, gt=0)
     # Periods between the event and its effect on this series. A {min, max}
     # range is drawn per event (whole periods, both ends included), so each
     # event in one dataset can land after a different delay.
@@ -382,10 +392,16 @@ class EventEffectSpec(BaseModel):
         Errors Caught (raised to caller):
             ValueError: If neither or both are set.
         """
-        if (self.multiplier is None) == (self.add is None):
+        given = [x for x in (self.multiplier, self.add, self.ratio) if x is not None]
+        # metadata.json records ratio and the add it resolved into; the
+        # series resolver checks those agree.
+        if self.ratio is not None and self.add is not None and self.multiplier is None:
+            given = [self.ratio]
+        if len(given) != 1:
             raise ValueError(
                 "an event effect needs exactly one of 'multiplier' (scales "
-                "the series) or 'add' (shifts it by a fixed amount)."
+                "the series), 'add' (shifts it by a fixed amount) or 'ratio' "
+                "(times as many cases, on a count series)."
             )
         d = self.delay
         ends = [d] if isinstance(d, int) else [d.min, d.max] if d else []
@@ -601,6 +617,21 @@ class TransformSpec(BaseModel):
         return self
 
 
+class EffectSpec(BaseModel):
+    """A parent's effect on a count series, as the reader would say it.
+
+    ``ratio: 1.5, per: 100`` means 100 units of the parent (100 mm of rain)
+    make 1.5 times as many cases. Exact at ``median_rate``; where the rate
+    is higher the sigmoid holds it below ``max_rate``, so the same rain adds
+    a little less. A probe's truth accounts for that.
+    """
+
+    model_config = _STRICT
+
+    ratio: float = Field(gt=0)
+    per: float = Field(gt=0)
+
+
 class DependencySpec(BaseModel):
     """One entry under ``depends_on:`` — a parent of this series.
 
@@ -620,6 +651,9 @@ class DependencySpec(BaseModel):
     # comparable across units, but one event's effect then shrinks as more
     # events widen the spread.
     standardize: bool = False
+    # Instead of weight, on a count series: resolved into weight when the
+    # series is read, so the engine and metadata see the weight it means.
+    effect: EffectSpec | None = None
     # Applied after the causal lag, before standardize.
     transforms: list[TransformSpec] = Field(default_factory=list)
 
@@ -673,12 +707,86 @@ class SeriesSpec(BaseModel):
                 f"series '{self.name}': 'unit' must name a unit (e.g. mm, "
                 f"°C) or be left out; an empty string says nothing."
             )
-        if self.generate is None and not self.depends_on:
+        # A count series is its own source: with nothing else it sits at
+        # median_rate, and events alone can move it.
+        if self.generate is None and not self.depends_on and self.counts is None:
             raise ValueError(
                 f"series '{self.name}' has neither 'generate' nor "
                 f"'depends_on'; it needs at least one source."
             )
+        for dep in self.depends_on:
+            if dep.effect is not None:
+                self._resolve_effect(dep)
+        for event, effect in self.events.items():
+            if effect.ratio is not None:
+                self._resolve_ratio(event, effect)
         return self
+
+    def _resolve_ratio(self, event: str, effect: "EventEffectSpec") -> None:
+        """Turn an event's ``ratio`` into the logit-scale ``add`` that plants it.
+
+        Errors Caught (raised to caller):
+            ValueError: If the series is not counted, the ratio passes
+                max_rate, or a different ``add`` is also given.
+        """
+        where = f"series '{self.name}', event '{event}'"
+        if self.counts is None:
+            raise ValueError(
+                f"{where}: 'ratio' says how many times as many cases, so it "
+                f"needs a 'counts:' series. Use 'add' or 'multiplier' here."
+            )
+        add = _logit_step(effect.ratio, self.counts, where)
+        if effect.add is not None and not np.isclose(effect.add, add):
+            raise ValueError(
+                f"{where}: give 'add' or 'ratio', not both (ratio means add {add:.6g})."
+            )
+        effect.add = add
+
+    def _resolve_effect(self, dep: "DependencySpec") -> None:
+        """Turn ``effect: {ratio, per}`` into the weight that plants it.
+
+        Errors Caught (raised to caller):
+            ValueError: If the series is not counted, the parent is
+                standardized, the ratio passes max_rate, or a different
+                weight is also given.
+        """
+        where = f"series '{self.name}', parent '{dep.series}'"
+        if self.counts is None:
+            raise ValueError(
+                f"{where}: 'effect' says how many times as many cases, so "
+                f"it needs a 'counts:' series. Use 'weight' here."
+            )
+        if dep.standardize:
+            raise ValueError(
+                f"{where}: 'effect' is per unit of the parent, which "
+                f"'standardize: true' takes away. Use one or the other."
+            )
+        weight = _logit_step(dep.effect.ratio, self.counts, where) / dep.effect.per
+        # metadata.json records both; a re-read must accept its own weight.
+        if "weight" in dep.model_fields_set and not np.isclose(dep.weight, weight):
+            raise ValueError(
+                f"{where}: give 'weight' or 'effect', not both "
+                f"(effect means weight {weight:.6g})."
+            )
+        dep.weight = weight
+
+
+def _logit_step(ratio: float, counts: CountsSpec, where: str) -> float:
+    """The logit-scale shift that multiplies a count series' rate by ``ratio``.
+
+    Exact at median_rate: the sigmoid keeps rates below max_rate, so the
+    same shift multiplies a higher rate by a little less.
+
+    Errors Caught (raised to caller):
+        ValueError: If the ratio would put the rate at or above max_rate.
+    """
+    base = counts.median_rate / counts.max_rate
+    if ratio * base >= 1:
+        raise ValueError(
+            f"{where}: ratio {ratio} would put the rate at "
+            f"{ratio * counts.median_rate:g}, at or above max_rate {counts.max_rate}."
+        )
+    return float(np.log(ratio * base / (1 - ratio * base)) - np.log(base / (1 - base)))
 
 
 class ScenarioConfig(BaseModel):

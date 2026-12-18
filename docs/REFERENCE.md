@@ -88,7 +88,7 @@ series:
 | Field | Meaning |
 |---|---|
 | `rate` | Probability per period, seeded. Exactly one of `rate`/`at`/`count`/`per_fold`. |
-| `count` | Exactly this many, at random periods, seeded. A number, so it can be swept, unlike `at`. |
+| `count` | Exactly this many, at random periods, seeded. A number, so it can be swept, unlike `at`. With `at` as well, the listed periods fire too, so a probe can take away one known firing of an ordinary event. |
 | `min_gap` | With `count`: at least this many periods between two events. Default `1`. |
 | `between` | With `count`: `[first, last]` periods to draw from, inclusive. Default the whole series. A count that can't fit with its gap is refused. |
 | `months` | With `rate` or `count`: fire only in these calendar months, e.g. `[6]` for every June with `rate: 1`, or `[10, 11, 1, 2]` to keep storms out of season. Weekly data maps week w to month `w * 12 // 52 + 1`. Not for yearly data. |
@@ -96,6 +96,7 @@ series:
 | `per_fold` | Place this many in **every fold's test half**, derived from the `split:` — so the periods follow k and `n_total` instead of being written down. A list gives a count per fold in order (`[1, 1, 2, 1, 1]` gives fold 2 two), and `0` leaves a fold empty on purpose. At most one event per period, so a count above the shortest test half is rejected rather than quietly trimmed. Time splits only. |
 | `multiplier` | On a reacting series: scales it. Cannot move a series sitting at zero — a scenario that would leave no trace is warned about. Use `add` for a series centred near zero. |
 | `add` | On a reacting series: shifts by a fixed amount, any level. |
+| `ratio` | On a count series: this many times as many cases, e.g. `ratio: 3`. Turned into the `add` that does it, exact at `median_rate`. |
 | `delay` | On a reacting series: the effect lands this many periods after the event. A `{min, max}` range is drawn per event and location, both ends included, so each storm in one dataset can hit after a different delay. Effects that land past the end are dropped. Two landing in one period both count. `metadata`'s ground truth reports each landing with its `cause_index`. |
 
 Either effect takes a number, which is exact, or a `{min, max}` range drawn per
@@ -140,6 +141,7 @@ carries a `counts:` block.
 | `series` | required | Another declared series. Cycles of any length are rejected. |
 | `lag` | `0` | Periods of delay. The warm-up becomes NaN; values never wrap. |
 | `weight` | `1.0` | Effect per unit of the parent (per mm of rain), or per standard deviation with `standardize: true`. Negative is protective. |
+| `effect` | | Instead of `weight`, on a count series: `{ ratio: 1.5, per: 100 }` means 100 units of the parent (100 mm) give 1.5 times as many cases. Turned into the weight that does it, exact at `median_rate`; where the rate is higher it adds a little less, since the rate stays below `max_rate`. |
 | `standardize` | `false` | Turn the parent into a z-score over the whole series before weighting, so weights compare across units. The catch: an event's effect then depends on the rest of the series. Ten more storms widen the spread and every storm counts for less. Leave it off when the parent is events you will vary. |
 | `transforms` | `[]` | [Transforms](#transforms) applied after the lag, before any standardizing. |
 
@@ -415,7 +417,7 @@ out/study/
 | Values | **Numbers only** — whole or decimal, positive or negative. A string, null, bool, list or dict is an error. |
 | `{from, to, step}` | `step` defaults to 1, and `to` is **inclusive** when it lands on a step (`{from: 10, to: 50, step: 10}` is five values ending at 50). |
 | Order | Cartesian product, in the order the sweeps appear in the file. |
-| Directory names | `<field>_<value>`, joined by `__`. A repeated field name (two `lag`s under different parents) is qualified by what its entry names — `rainfall_lag_1__temperature_lag_5`. `-` becomes `m` and `.` becomes `p`, so `0.5` is `0p5` and `-1.5` is `m1p5`. |
+| Directory names | `<field>_<value>`, joined by `__`. A repeated field name (two `lag`s under different parents) is qualified by what its entry names — `rainfall_lag_1__temperature_lag_5` — or, inside an event, by the event: `septembertopp_ratio_3__rainfall_ratio_3`. `-` becomes `m` and `.` becomes `p`, so `0.5` is `0p5` and `-1.5` is `m1p5`. |
 | Repeated values | An error. `sweep: [2, 2]` would give two runs one directory name. |
 | Per-run metadata | Each directory's `metadata.json` holds **that combination's** values, so any one reproduces alone: `dsl run out/study/spike_height_30__lag_2/metadata.json -o out/repro`. |
 | `sweep.json` | An index at the root saying which directory is which run — see below. |

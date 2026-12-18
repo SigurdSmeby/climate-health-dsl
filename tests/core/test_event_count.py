@@ -186,3 +186,80 @@ def test_a_series_linked_only_by_a_shared_event_is_not_called_unused():
     })
     unused = [w for w in validate_scenario(config) if "nothing depends on it" in w]
     assert len(unused) == 1 and "humidity" in unused[0]
+
+
+# ---------------------------------------------------------------- effect
+
+
+def _effect_scenario(ratio, **dep):
+    return {
+        "seed": 1, "period": "monthly", "n_total": 40, "start_period": "2010-01",
+        "locations": {"a": {"population": 100000}},
+        "events": {"regn": {"at": [10, 25]}},
+        "series": [
+            {"name": "rainfall", "generate": "flat", "params": {"level": 0, "noise": 0},
+             "events": {"regn": {"add": 100}}},
+            {"name": "disease_cases", "counts": {"median_rate": 0.01, "max_rate": 0.3},
+             "depends_on": [{"series": "rainfall", "lag": 3,
+                             "effect": {"ratio": ratio, "per": 100}, **dep}]},
+        ],
+    }
+
+
+@pytest.mark.parametrize("ratio", [1.0, 1.1, 1.5, 3.0])
+def test_effect_plants_exactly_that_ratio(ratio):
+    y = run(parse_config(_effect_scenario(ratio)), expected=True)["disease_cases"].to_numpy()
+    assert y[13] / y[12] == pytest.approx(ratio, rel=1e-9)
+    assert y[12] == pytest.approx(1000)  # quiet months stay at median_rate
+
+
+def test_effect_survives_a_round_trip_through_metadata():
+    from dsl.core.pipeline.metadata import build_metadata
+
+    config = parse_config(_effect_scenario(1.5))
+    again = parse_config(build_metadata(config)["scenario"])
+    assert again.series[1].depends_on[0].weight == config.series[1].depends_on[0].weight
+
+
+@pytest.mark.parametrize("dep, message", [
+    ({"weight": 0.5}, "not both"),
+    ({"standardize": True}, "one or the other"),
+])
+def test_effect_refuses_what_it_cannot_mean(dep, message):
+    with pytest.raises(ValueError, match=message):
+        parse_config(_effect_scenario(1.5, **dep))
+
+
+def test_effect_past_max_rate_is_refused():
+    with pytest.raises(ValueError, match="max_rate"):
+        parse_config(_effect_scenario(40))
+
+
+def test_an_event_ratio_plants_that_many_times_the_cases_after_its_delay():
+    data = _effect_scenario(1.0)
+    data["series"][1]["events"] = {"regn": {"ratio": 2.5, "delay": 4}}
+    y = run(parse_config(data), expected=True)["disease_cases"].to_numpy()
+    assert y[14] / y[12] == pytest.approx(2.5, rel=1e-9)
+    assert y[10] == pytest.approx(y[12])
+
+
+def test_an_event_ratio_needs_a_count_series():
+    data = _effect_scenario(1.0)
+    data["series"][0]["events"] = {"regn": {"ratio": 2.0}}
+    with pytest.raises(ValueError, match="needs a 'counts:' series"):
+        parse_config(data)
+
+
+def test_count_with_at_fires_at_those_periods_plus_count_more():
+    fired = np.flatnonzero(_mask(count=4, min_gap=6, between=(6, 100), at=[119]))
+    assert 119 in fired and len(fired) == 5
+
+
+def test_two_ratio_sweeps_are_named_by_what_they_belong_to():
+    from dsl._sweep import expand_sweeps
+
+    data = _effect_scenario({"sweep": [1, 3]})
+    data["events"]["topp"] = {"at": [5]}
+    data["series"][1]["events"] = {"topp": {"ratio": {"sweep": [1, 3]}}}
+    labels = {label for label, _, _ in expand_sweeps(data)}
+    assert any("topp_ratio" in x and "rainfall_ratio" in x for x in labels), labels
