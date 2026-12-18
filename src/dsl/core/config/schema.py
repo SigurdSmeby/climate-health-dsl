@@ -122,9 +122,9 @@ class CountsSpec(BaseModel):
 class EventSpec(BaseModel):
     """A named shock under ``events:`` — when it fires.
 
-    Either a ``rate`` (each period independently, seeded) or explicit ``at``
-    periods, never both: two sources of truth for the timing would be
-    ambiguous. Events are regional — drawn once and shared by every location,
+    Exactly one of ``rate`` (each period independently, seeded), ``count``
+    (that many periods drawn at random, seeded), explicit ``at`` periods or
+    ``per_fold``: two sources of truth for the timing would be ambiguous. Events are regional — drawn once and shared by every location,
     so a storm hits the whole region in the same periods.
     """
 
@@ -137,6 +137,15 @@ class EventSpec(BaseModel):
     # boundaries by hand and redo it whenever k or n_total changes. A list
     # gives a count per fold, in order, for deliberately uneven coverage.
     per_fold: int | list[int] | None = None
+    # A number, so a sweep can vary how many events a dataset holds; a list
+    # under `at` can't be swept. Drawn uniformly over every placement that
+    # keeps `min_gap` periods between events, inside `between` (inclusive).
+    count: int | None = Field(default=None, ge=0)
+    min_gap: int = Field(default=1, ge=1)
+    between: tuple[int, int] | None = None
+    # Calendar months (1-12) the event may fire in, so a storm can be kept to
+    # the rainy season. Works with `rate` and `count`.
+    months: list[int] | None = None
 
     @model_validator(mode="after")
     def _check_timing(self) -> "EventSpec":
@@ -150,13 +159,35 @@ class EventSpec(BaseModel):
                 listed period is negative.
         """
         given = sum(
-            x is not None for x in (self.rate, self.at, self.per_fold)
+            x is not None
+            for x in (self.rate, self.at, self.per_fold, self.count)
         )
         if given != 1:
             raise ValueError(
                 "an event needs exactly one of 'rate' (fires randomly), 'at' "
-                "(fires at these periods) or 'per_fold' (one per fold's test "
-                f"half); {given} were given."
+                "(fires at these periods), 'count' (this many random periods) "
+                f"or 'per_fold' (one per fold's test half); {given} were given."
+            )
+        if self.count is None and (
+            self.min_gap != 1 or self.between is not None
+        ):
+            raise ValueError(
+                "'min_gap' and 'between' only apply to an event with 'count'."
+            )
+        if self.months is not None:
+            if self.at is not None or self.per_fold is not None:
+                raise ValueError(
+                    "'months' only applies to an event with 'rate' or "
+                    "'count'; 'at' and 'per_fold' already name the periods."
+                )
+            if not self.months or any(not 1 <= m <= 12 for m in self.months):
+                raise ValueError(
+                    f"'months' must be calendar months 1-12, got {self.months}."
+                )
+        if self.between is not None and not 0 <= self.between[0] <= self.between[1]:
+            raise ValueError(
+                f"'between' must be [first, last] with 0 <= first <= last, "
+                f"got {list(self.between)}."
             )
         if self.per_fold is not None:
             counts = (
@@ -185,22 +216,97 @@ class EventSpec(BaseModel):
             raise ValueError(f"'at' periods must be >= 0, got {self.at}.")
         return self
 
-    def periods(self, n_total: int, rng: np.random.Generator) -> np.ndarray:
+    def periods(
+        self,
+        n_total: int,
+        rng: np.random.Generator,
+        months: "np.ndarray | None" = None,
+    ) -> np.ndarray:
         """Return the periods this event fires in.
 
         Args:
             n_total: Length of the series, so a rate draw covers every period.
             rng: Seeded generator, used only for a rate-driven event.
+            months: The calendar month (1-12) of every period, or None when
+                the resolution has none (yearly). Needed only if the event
+                sets ``months``.
 
         Returns:
             A boolean mask of length n_total, True where the event fires.
             Example: array([False, False, True, False, ...]) for at=[2].
+
+        Errors Caught (raised to caller):
+            ValueError: If ``count`` events with ``min_gap`` don't fit in
+                ``between`` (or the series), or ``months`` is set on a
+                resolution without calendar months.
         """
+        allowed = np.ones(n_total, dtype=bool)
+        if self.months is not None:
+            if months is None:
+                raise ValueError(
+                    "'months' needs a resolution with calendar months; "
+                    "yearly periods have none."
+                )
+            allowed = np.isin(months, self.months)
+        if self.count is not None:
+            if self.months is None:
+                return self._draw_count(n_total, rng)
+            return self._draw_count_in(allowed, rng)
         if self.at is not None:
             mask = np.zeros(n_total, dtype=bool)
             mask[self.at] = True
             return mask
-        return rng.random(n_total) < self.rate
+        return (rng.random(n_total) < self.rate) & allowed
+
+    def _draw_count_in(
+        self, allowed: np.ndarray, rng: np.random.Generator
+    ) -> np.ndarray:
+        """Place ``count`` events among the allowed periods, by rejection.
+
+        Allowed periods are not contiguous, so the exact spread trick in
+        ``_draw_count`` does not apply. Redrawing until the gaps hold is
+        still uniform over every valid placement.
+        """
+        # ponytail: rejection sampling; a tight fit (few allowed periods, big
+        # gap) can need many tries. Switch to a constructive draw if it bites.
+        first, last = self.between or (0, len(allowed) - 1)
+        candidates = np.flatnonzero(allowed)
+        candidates = candidates[(candidates >= first) & (candidates <= last)]
+        k = self.count
+        mask = np.zeros(len(allowed), dtype=bool)
+        if k == 0:
+            return mask
+        if len(candidates) >= k:
+            for _ in range(10_000):
+                picked = np.sort(rng.choice(candidates, size=k, replace=False))
+                if k == 1 or np.diff(picked).min() >= self.min_gap:
+                    mask[picked] = True
+                    return mask
+        raise ValueError(
+            f"could not place {k} events at least {self.min_gap} periods "
+            f"apart in months {self.months} within periods {first}..{last}."
+        )
+
+    def _draw_count(self, n_total: int, rng: np.random.Generator) -> np.ndarray:
+        """Place ``count`` events uniformly among the placements that fit.
+
+        Drawing k slots from a range shrunk by the (k-1)*(min_gap-1) periods
+        the gaps need, then spreading them back out, hits every valid
+        placement with equal probability and never needs a retry.
+        """
+        first, last = self.between or (0, n_total - 1)
+        last = min(last, n_total - 1)
+        k, gap = self.count, self.min_gap
+        room = last - first + 1 - max(k - 1, 0) * (gap - 1)
+        if room < k:
+            raise ValueError(
+                f"{k} events at least {gap} periods apart don't fit in "
+                f"periods {first}..{last}."
+            )
+        slots = np.sort(rng.choice(room, size=k, replace=False))
+        mask = np.zeros(n_total, dtype=bool)
+        mask[first + slots + np.arange(k) * (gap - 1)] = True
+        return mask
 
 
 class RangeSpec(BaseModel):
@@ -261,6 +367,10 @@ class EventEffectSpec(BaseModel):
     # differs.
     multiplier: float | RangeSpec | None = None
     add: float | RangeSpec | None = None
+    # Periods between the event and its effect on this series. A {min, max}
+    # range is drawn per event (whole periods, both ends included), so each
+    # event in one dataset can land after a different delay.
+    delay: int | RangeSpec | None = None
 
     @model_validator(mode="after")
     def _check_effect(self) -> "EventEffectSpec":
@@ -277,7 +387,52 @@ class EventEffectSpec(BaseModel):
                 "an event effect needs exactly one of 'multiplier' (scales "
                 "the series) or 'add' (shifts it by a fixed amount)."
             )
+        d = self.delay
+        ends = [d] if isinstance(d, int) else [d.min, d.max] if d else []
+        if any(x < 0 or x != int(x) for x in ends):
+            raise ValueError(
+                f"'delay' must be whole periods >= 0, got {ends}."
+            )
         return self
+
+    def landings(
+        self, mask: np.ndarray, rng: "np.random.Generator | None"
+    ) -> tuple[np.ndarray, "float | np.ndarray"]:
+        """Where each firing's effect lands, and how strong it is.
+
+        Strength is drawn before delay, so adding a delay never changes the
+        strengths an existing scenario drew. A landing past the end is kept
+        here; ``apply`` drops it.
+
+        Args:
+            mask: Boolean mask of the periods the event fires in.
+            rng: Seeded generator, needed when strength or delay is a range.
+
+        Returns:
+            (landing periods, strength): one landing per firing, in order;
+            strength is a number or one value per firing.
+
+        Errors Caught (raised to caller):
+            ValueError: If a range is used but no rng was given.
+        """
+        fired = np.flatnonzero(mask)
+        effect = self.multiplier if self.multiplier is not None else self.add
+        needs_rng = isinstance(effect, RangeSpec) or isinstance(self.delay, RangeSpec)
+        if needs_rng and rng is None:
+            raise ValueError(
+                "a {min, max} event effect needs a random generator; "
+                "this is an internal error, not a scenario problem."
+            )
+        strength = (
+            effect.draw(len(fired), rng) if isinstance(effect, RangeSpec) else effect
+        )
+        if isinstance(self.delay, RangeSpec):
+            fired = fired + rng.integers(
+                int(self.delay.min), int(self.delay.max) + 1, size=len(fired)
+            )
+        elif self.delay:
+            fired = fired + self.delay
+        return fired, strength
 
     def apply(
         self,
@@ -300,20 +455,15 @@ class EventEffectSpec(BaseModel):
             ValueError: If the effect is a range but no rng was given.
         """
         out = values.copy()
-        effect = self.multiplier if self.multiplier is not None else self.add
-        if isinstance(effect, RangeSpec):
-            if rng is None:
-                raise ValueError(
-                    "a {min, max} event effect needs a random generator; "
-                    "this is an internal error, not a scenario problem."
-                )
-            strength = effect.draw(int(mask.sum()), rng)
-        else:
-            strength = effect
+        at, strength = self.landings(mask, rng)
+        strength = np.broadcast_to(strength, at.shape).astype(float)
+        inside = at < len(out)
+        # .at, not fancy assignment: two events delayed into the same period
+        # must both count.
         if self.multiplier is not None:
-            out[mask] = out[mask] * strength
+            np.multiply.at(out, at[inside], strength[inside])
         else:
-            out[mask] = out[mask] + strength
+            np.add.at(out, at[inside], strength[inside])
         return out
 
 
@@ -376,6 +526,24 @@ class SplitSpec(BaseModel):
             # Expanding is the forecasting default: never train on the future.
             object.__setattr__(self, "scheme", "expanding")
         return self
+
+
+class ProbeSpec(BaseModel):
+    """A question to put to a model: what if this one event had not happened?
+
+    The run writes two datasets cut after ``at + horizon``: A as generated,
+    and B the same world without the event's firing at ``at``. A model
+    trained up to ``at`` and asked about the next ``horizon`` periods should
+    forecast the difference the event made, which the run also writes, as
+    the noise-free expected counts of both worlds.
+    """
+
+    model_config = _STRICT
+
+    event: str
+    # The event's period, and the last one a model trains on.
+    at: int = Field(ge=0)
+    horizon: int = Field(ge=1)
 
 
 class TransformSpec(BaseModel):
@@ -446,6 +614,12 @@ class DependencySpec(BaseModel):
     # ge=0: a negative lag would mean disease precedes its cause.
     lag: int = Field(default=0, ge=0)
     weight: float = 1.0
+    # Off: weight is the effect per unit of the parent (per mm of rain), the
+    # same however many events or how much noise the parent holds. On: the
+    # parent becomes a z-score over the whole series first, so weights are
+    # comparable across units, but one event's effect then shrinks as more
+    # events widen the spread.
+    standardize: bool = False
     # Applied after the causal lag, before standardize.
     transforms: list[TransformSpec] = Field(default_factory=list)
 
@@ -532,6 +706,7 @@ class ScenarioConfig(BaseModel):
     # Named shocks a series can opt into; regional, so every location is
     # struck in the same periods.
     events: dict[str, EventSpec] = Field(default_factory=dict)
+    probes: dict[str, ProbeSpec] = Field(default_factory=dict)
     # One list for everything: climate drivers and disease signals alike.
     # min_length=1: a scenario with no series has nothing to generate.
     series: list[SeriesSpec] = Field(min_length=1)
@@ -582,7 +757,27 @@ class ScenarioConfig(BaseModel):
         self._check_events()
         self._check_split()
         self._resolve_per_fold_events()
+        self._check_probes()
         return self
+
+    def _check_probes(self) -> None:
+        """Check each probe names a declared event and fits in the series.
+
+        Errors Caught (raised to caller):
+            ValueError: If a probe's event is undeclared or its window runs
+                past the end.
+        """
+        for name, probe in self.probes.items():
+            if probe.event not in self.events:
+                raise ValueError(
+                    f"probe '{name}' takes away event '{probe.event}', which "
+                    f"is not declared under events: {sorted(self.events)}."
+                )
+            if probe.at + probe.horizon >= self.n_total:
+                raise ValueError(
+                    f"probe '{name}' needs periods up to {probe.at + probe.horizon}, "
+                    f"but the series ends at {self.n_total - 1}."
+                )
 
     def _check_start_period(self) -> None:
         """Check start_period is valid for the resolution and fits the calendar.
@@ -1130,6 +1325,12 @@ def validate_scenario(config: ScenarioConfig) -> list[str]:
 
     # Orphan series may be an intentional decoy/confounder → warning only.
     used = {dep.series for spec in config.series for dep in spec.depends_on}
+    # A series that shares an event with another is linked through it: the
+    # same storm raises rainfall and, after a delay, disease.
+    for event in config.events:
+        reacting = [spec.name for spec in config.series if event in spec.events]
+        if len(reacting) > 1:
+            used.update(reacting)
     for spec in config.series:
         # A count series is an output in its own right, so it is never orphaned.
         if spec.name not in used and spec.counts is None:

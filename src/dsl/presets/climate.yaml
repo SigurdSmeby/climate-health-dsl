@@ -35,5 +35,5 @@ series:
   - name: disease_cases
     counts: {}
     depends_on:
-      - { series: rainfall, lag: 2, weight: 1.0 }
-      - { series: temperature, lag: 1, weight: 0.4 }
+      - { series: rainfall, lag: 2, weight: 1.0, standardize: true }
+      - { series: temperature, lag: 1, weight: 0.4, standardize: true }

@@ -57,13 +57,19 @@ class CountsEmitter(Emitter):
         self.distribution = distribution
         self.overdispersion = overdispersion
 
-    def emit(self, signal: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    def emit(
+        self,
+        signal: np.ndarray,
+        rng: np.random.Generator,
+        expected: bool = False,
+    ) -> np.ndarray:
         """Draw case counts from a finished float signal.
 
         Args:
             signal: The series' combined signal, NaN where a lag warm-up or
                 a missing parent leaves it undefined.
             rng: Seeded generator, so the draws are reproducible.
+            expected: Return the expected count (the rate) instead of a draw.
 
         Returns:
             A float array of integer-valued counts, NaN wherever the input
@@ -83,7 +89,7 @@ class CountsEmitter(Emitter):
         sigmoid = 1.0 / (1.0 + np.exp(-np.clip(shifted, -700.0, 700.0)))
         incidence_rate = sigmoid * self.population * self.max_rate
 
-        drawn = self._draw(incidence_rate, rng)
+        drawn = incidence_rate.copy() if expected else self._draw(incidence_rate, rng)
         drawn = np.minimum(drawn, self.population)
         drawn[missing_input] = np.nan
         return drawn

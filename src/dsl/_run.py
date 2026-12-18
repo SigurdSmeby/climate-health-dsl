@@ -34,6 +34,7 @@ from dsl.core.pipeline.folds import evaluation_boundary, write_report
 from dsl.core.pipeline.metadata import write_metadata
 from dsl.core.pipeline.output import FULL_FILENAME, write_output
 from dsl.core.pipeline.plot import plot_dataset
+from dsl.core.pipeline.probe import write_probes
 
 
 def _run_once(
@@ -130,6 +131,10 @@ def _run_once(
         # can hit the same input errors generation can — and under --watch an
         # escaping exception would kill the watch loop.
         write_report(config, df, out_dir)
+        # A/B datasets for each probe, after the main data so a probe that
+        # cannot be built still leaves a complete dataset behind.
+        for warning in write_probes(config, df, out_dir):
+            print(f"warning: {warning}", file=sys.stderr)
         print(f"Wrote {len(df)} rows to {shown}/")
 
         if plot:
@@ -185,7 +190,7 @@ _PLOT_NAMES = frozenset(f"plot.{ext}" for ext in (*_PLOT_FORMATS, "json"))
 # Everything a run writes into its output directory. Anything else found
 # there belongs to the user, so the set cleanup must not touch it.
 _RUN_OUTPUT_NAMES = frozenset(
-    {"simulated_data.csv", "metadata.json", "folds"}
+    {"simulated_data.csv", "metadata.json", "folds", "probes"}
 ) | _PLOT_NAMES
 
 # Written at the root of a sweep's output folder, which is what marks that

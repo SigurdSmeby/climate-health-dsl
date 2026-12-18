@@ -1,0 +1,211 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["pandas", "xarray", "netcdf4", "pyyaml"]
+# ///
+"""Ask CHAP models the probe questions a DSL scenario wrote, and score the answers.
+
+`dsl run` writes, for every `probes:` entry, a dataset pair A/B (with and
+without one event) and the noise-free truth of what that event does. This
+runs each model on both with `chap eval`, trained up to the probed period,
+and compares the forecast difference with the truth.
+
+Usage:
+    dsl run scenario.yaml --out data/
+    uv run tools/chap_probe.py data/ --models models.yaml [--only ewars,linear] [--par 8]
+
+models.yaml:
+    ewars:
+      path: ~/Repos/ewars_template
+      config: { additional_continuous_covariates: [rainfall],
+                user_option_values: { n_lags: 3, precision: 0.01 } }
+    neural:
+      path: ~/Repos/auto_regressive_monthly_v2
+      max_horizon: 3                       # forecasts at most 3 periods
+      noise_columns: { mean_temperature: 25 }   # required column, filled with N(25, 1)
+
+Writes data/probe_results.csv, one row per dataset, probe, model, location and
+horizon, and data/probe_summary.csv, one row per dataset, probe, model and
+location, scored at the horizon where the truth moves most:
+
+    reported  forecast A / forecast B: the effect the model forecasts
+    truth     expected A / expected B: the effect the scenario planted
+    capture   100 * log(reported) / log(truth): 100 is all of it, 0 none
+
+Each answer is cached under probes/<name>/results/, so an interrupted run
+picks up where it stopped.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import shutil
+import subprocess
+import sys
+import time
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import xarray as xr
+import yaml
+
+
+def forecast(model: dict, csv: Path, drop: int, horizon: int, work: Path) -> dict[str, list[float]]:
+    """Median forecast per location for horizons 1..horizon.
+
+    The CSV ends with the probe's forecast window; ``drop`` trailing rows per
+    location are cut when the model forecasts fewer periods than the probe asks.
+    """
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    df = pd.read_csv(csv)
+    df = df[df.groupby("location").cumcount(ascending=False) >= drop]
+    for column, mean in (model.get("noise_columns") or {}).items():
+        # Same seed for A and B, so the column cannot explain a difference.
+        df[column] = mean + np.random.default_rng(0).normal(0, 1, len(df))
+    df.to_csv(work / "data.csv", index=False)
+    (work / "config.yaml").write_text(yaml.safe_dump(model.get("config") or {"user_option_values": {}}))
+    result = subprocess.run(
+        ["chap", "eval", str(Path(model["path"]).expanduser()), "data.csv", "eval.nc",
+         "--backtest-params.n-periods", str(horizon), "--backtest-params.n-splits", "1",
+         "--model-configuration-yaml", "config.yaml"],
+        cwd=work, capture_output=True, text=True, timeout=7200, check=False,
+    )
+    if result.returncode or not (work / "eval.nc").exists():
+        raise RuntimeError((result.stdout + result.stderr)[-1500:])
+    with xr.open_dataset(work / "eval.nc") as ds:
+        # One split: horizon h exists only in forecast month h, the diagonal.
+        out = {str(loc): [float(np.median(ds.forecast.sel(location=loc).values[h, h]))
+                          for h in range(horizon)] for loc in ds.location.values}
+    shutil.rmtree(work)
+    return out
+
+
+def answer(job: tuple[Path, str, dict]) -> tuple[str, str]:
+    """Run one model on one probe's A and B, caching the result."""
+    probe_dir, name, model = job
+    cached = probe_dir / "results" / f"{name}.json"
+    if cached.exists():
+        return str(probe_dir), "cached"
+    started = time.time()
+    probe = json.loads((probe_dir / "probe.json").read_text())
+    horizon = min(probe["horizon"], model.get("max_horizon", probe["horizon"]))
+    work = probe_dir / "work" / name
+    drop = probe["horizon"] - horizon
+    a = forecast(model, probe_dir / "A/data.csv", drop, horizon, work / "A")
+    b = forecast(model, probe_dir / "B/data.csv", drop, horizon, work / "B")
+    shutil.rmtree(probe_dir / "work", ignore_errors=True)
+    cached.parent.mkdir(exist_ok=True)
+    tmp = cached.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"A": a, "B": b}))
+    tmp.rename(cached)
+    return str(probe_dir), f"{name} {time.time() - started:.0f}s"
+
+
+def _safe(job):
+    try:
+        return job, *answer(job)
+    except Exception as exc:  # noqa: BLE001 -- one failing model run must not stop the rest
+        return job, str(job[0]), f"FAILED {type(exc).__name__}: {str(exc)[-400:]}"
+
+
+def run_all(jobs: list, par: int) -> int:
+    """Run jobs in separate processes (HDF5 is not thread-safe), retrying failures twice."""
+    for attempt in range(3):
+        failed, done, started = [], 0, time.time()
+        try:
+            with ProcessPoolExecutor(par) as pool:
+                for done, (job, where, status) in enumerate(pool.map(_safe, jobs), 1):
+                    eta = time.strftime("%H:%M", time.localtime(
+                        started + (time.time() - started) * len(jobs) / done))
+                    print(time.strftime("%H:%M:%S"), f"[{done}/{len(jobs)}] ETA {eta}",
+                          where, status, flush=True)
+                    if status.startswith("FAILED"):
+                        failed.append(job)
+        except BrokenProcessPool:
+            failed += jobs[done:]
+        if not failed:
+            return 0
+        print(f"attempt {attempt + 1}: {len(failed)} failed, retrying", flush=True)
+        jobs = failed
+    return len(failed)
+
+
+def collect(data: Path, names: list[str]) -> pd.DataFrame:
+    """Every cached answer next to its truth and its sweep values, one row per horizon."""
+    index = data / "sweep.json"
+    params = {r["dir"]: {**r["params"], "seed": r["seed"]}
+              for r in json.loads(index.read_text())["runs"]} if index.exists() else {}
+    rows = []
+    for probe_file in sorted(data.glob("**/probes/*/probe.json")):
+        probe_dir = probe_file.parent
+        dataset = probe_dir.parent.parent.relative_to(data).as_posix()
+        truth = json.loads(probe_file.read_text())["truth"]
+        for name in names:
+            cached = probe_dir / "results" / f"{name}.json"
+            if not cached.exists():
+                continue
+            got = json.loads(cached.read_text())
+            for series, by_location in truth.items():
+                for location, expected in by_location.items():
+                    for h, (fa, fb) in enumerate(zip(got["A"][location], got["B"][location])):
+                        rows.append({"dataset": dataset, **params.get(dataset, {}),
+                                     "probe": probe_dir.name, "model": name, "series": series,
+                                     "location": location, "horizon": h + 1,
+                                     "forecast_A": fa, "forecast_B": fb,
+                                     "truth_A": expected["A"][h], "truth_B": expected["B"][h]})
+    return pd.DataFrame(rows)
+
+
+def summarise(long: pd.DataFrame) -> pd.DataFrame:
+    """Score each answer at the horizon where the planted effect is largest."""
+    long = long.assign(
+        log_reported=np.log(np.maximum(long.forecast_A, .5) / np.maximum(long.forecast_B, .5)),
+        log_truth=np.log(long.truth_A / long.truth_B))
+    keys = [c for c in long.columns if c not in
+            ("horizon", "forecast_A", "forecast_B", "truth_A", "truth_B", "log_reported", "log_truth")]
+    out = []
+    for key, g in long.groupby(keys, dropna=False, sort=False):
+        at = g.log_truth.abs().idxmax()
+        lt, lr = g.log_truth[at], g.log_reported[at]
+        out.append({**dict(zip(keys, key)), "horizon": g.horizon[at],
+                    "reported": math.exp(lr), "truth": math.exp(lt),
+                    # Undefined where nothing was planted: a model that reacts
+                    # anyway shows in `largest_reported` instead.
+                    "capture": 100 * lr / lt if abs(lt) > 0.01 else np.nan,
+                    "largest_reported": math.exp(g.log_reported[g.log_reported.abs().idxmax()])})
+    return pd.DataFrame(out)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("data", type=Path, help="a `dsl run` output folder (one run or a sweep)")
+    parser.add_argument("--models", type=Path, required=True, help="models.yaml")
+    parser.add_argument("--only", help="comma-separated model names from models.yaml")
+    parser.add_argument("--par", type=int, default=4, help="model runs at once")
+    args = parser.parse_args()
+
+    models = yaml.safe_load(args.models.read_text())
+    names = args.only.split(",") if args.only else list(models)
+    unknown = set(names) - set(models)
+    if unknown:
+        sys.exit(f"error: {sorted(unknown)} not in {args.models}")
+    probes = sorted({p.parent for p in args.data.glob("**/probes/*/probe.json")})
+    if not probes:
+        sys.exit(f"error: no probes under {args.data}; add a `probes:` block to the scenario")
+    jobs = [(p, n, models[n]) for n in names for p in probes]
+    print(f"{len(probes)} probes x {len(names)} models = {len(jobs)} jobs", flush=True)
+    failed = run_all(jobs, args.par)
+
+    long = collect(args.data, names)
+    long.to_csv(args.data / "probe_results.csv", index=False)
+    summarise(long).to_csv(args.data / "probe_summary.csv", index=False)
+    print(f"wrote {args.data / 'probe_results.csv'} and probe_summary.csv; {failed} failed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

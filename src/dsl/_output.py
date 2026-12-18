@@ -89,6 +89,8 @@ series:
       - series: rainfall
         lag: 2                # disease reacts 2 months after the rain
         weight: 1.5           # strength relative to the other drivers
+        standardize: true     # z-score the driver first, so weights compare
+                              # across units; leave it out and weight is per mm
         # Reshape a driver before it is weighted in — this one passes only
         # the rain above 20 mm, so light months stop contributing at all.
         # The threshold has to sit inside the driver's own range to bite.
@@ -97,13 +99,14 @@ series:
       - series: mean_temperature
         lag: 1
         weight: 1.0
+        standardize: true
 
   # Series can also drive each other. Drop the `#` to add a moisture store that
   # rain fills and heat drains, then point disease_cases at it instead — the
   # chain rain -> soil_moisture -> disease becomes its own column. It carries
   # no `unit:`: its parents are standardized before they are weighted in, so
   # it is an index with no physical scale — unlike rainfall, which is mm.
-#  - { name: soil_moisture, autoregressive: { phi: 0.85 }, depends_on: [{ series: rainfall, lag: 1, weight: 1.0 }, { series: mean_temperature, lag: 1, weight: -0.4 }] }
+#  - { name: soil_moisture, autoregressive: { phi: 0.85 }, depends_on: [{ series: rainfall, lag: 1, weight: 1.0, standardize: true }, { series: mean_temperature, lag: 1, weight: -0.4, standardize: true }] }
 """
 
 

@@ -19,6 +19,8 @@ start_period: 2010-01                # optional
 split: { kind: time, k: 5 }          # optional
 events:                              # optional
   storm: { at: [14, 47] }
+probes:                              # optional: A/B datasets for a model
+  storm: { event: storm, at: 47, horizon: 6 }
 locations:
   loc: { population: 100000 }
 series:
@@ -74,7 +76,7 @@ the one thing a generator cannot do.
 
 ```yaml
 events:
-  storm: { rate: 0.05 }        # or { at: [14, 47, 88] }, or { per_fold: 1 }
+  storm: { rate: 0.05 }        # or { at: [14, 47, 88] }, { count: 4 }, or { per_fold: 1 }
 
 series:
   - name: rainfall
@@ -85,11 +87,16 @@ series:
 
 | Field | Meaning |
 |---|---|
-| `rate` | Probability per period, seeded. Exactly one of `rate`/`at`/`per_fold`. |
+| `rate` | Probability per period, seeded. Exactly one of `rate`/`at`/`count`/`per_fold`. |
+| `count` | Exactly this many, at random periods, seeded. A number, so it can be swept, unlike `at`. |
+| `min_gap` | With `count`: at least this many periods between two events. Default `1`. |
+| `between` | With `count`: `[first, last]` periods to draw from, inclusive. Default the whole series. A count that can't fit with its gap is refused. |
+| `months` | With `rate` or `count`: fire only in these calendar months, e.g. `[6]` for every June with `rate: 1`, or `[10, 11, 1, 2]` to keep storms out of season. Weekly data maps week w to month `w * 12 // 52 + 1`. Not for yearly data. |
 | `at` | Explicit period offsets, fully deterministic. An empty list is an event that never fires — what `per_fold: [0, 0, 0]` resolves to, so a run can be reproduced from its own `metadata.json`. |
 | `per_fold` | Place this many in **every fold's test half**, derived from the `split:` — so the periods follow k and `n_total` instead of being written down. A list gives a count per fold in order (`[1, 1, 2, 1, 1]` gives fold 2 two), and `0` leaves a fold empty on purpose. At most one event per period, so a count above the shortest test half is rejected rather than quietly trimmed. Time splits only. |
 | `multiplier` | On a reacting series: scales it. Cannot move a series sitting at zero — a scenario that would leave no trace is warned about. Use `add` for a series centred near zero. |
 | `add` | On a reacting series: shifts by a fixed amount, any level. |
+| `delay` | On a reacting series: the effect lands this many periods after the event. A `{min, max}` range is drawn per event and location, both ends included, so each storm in one dataset can hit after a different delay. Effects that land past the end are dropped. Two landing in one period both count. `metadata`'s ground truth reports each landing with its `cause_index`. |
 
 Either effect takes a number, which is exact, or a `{min, max}` range drawn per
 firing — so each event differs:
@@ -132,8 +139,9 @@ carries a `counts:` block.
 |---|---|---|
 | `series` | required | Another declared series. Cycles of any length are rejected. |
 | `lag` | `0` | Periods of delay. The warm-up becomes NaN; values never wrap. |
-| `weight` | `1.0` | Strength relative to the other parents. Parents are standardized first, so weights compare across units. Negative is protective. |
-| `transforms` | `[]` | [Transforms](#transforms) applied after the lag, before standardizing. |
+| `weight` | `1.0` | Effect per unit of the parent (per mm of rain), or per standard deviation with `standardize: true`. Negative is protective. |
+| `standardize` | `false` | Turn the parent into a z-score over the whole series before weighting, so weights compare across units. The catch: an event's effect then depends on the rest of the series. Ten more storms widen the spread and every storm counts for less. Leave it off when the parent is events you will vary. |
+| `transforms` | `[]` | [Transforms](#transforms) applied after the lag, before any standardizing. |
 
 **A parent may appear more than once**, at different lags — one entry per lag,
 each with its own weight. The warm-up runs as far as the longest lag that
@@ -464,6 +472,52 @@ draw, so a result can be reported as a spread rather than one number:
 seed: { sweep: { from: 42, to: 61 } }    # 20 datasets -> out/study/seed_42/ …
 ```
 
+## Probes: ask a model what one event did
+
+A probe turns a scenario into a question for a forecasting model: *if this
+event had not happened, what would you have forecast?* The answer shows
+whether the model learned the relationship you planted.
+
+```yaml
+events:
+  testregn: { at: [119] }
+probes:
+  testregn: { event: testregn, at: 119, horizon: 6 }
+```
+
+| Key | Meaning |
+|---|---|
+| `event` | A declared event that fires in period `at`. |
+| `at` | The period taken away, and the last one a model trains on. |
+| `horizon` | How many periods after `at` the model forecasts. |
+
+For each probe the run writes `probes/<name>/`:
+
+- `A/data.csv`: the dataset as generated, cut after `at + horizon`.
+- `B/data.csv`: the same world without that one firing. Every random stream
+  is unchanged, so the two differ only by what the event caused.
+- `probe.json`: the probe, and `truth`: the expected count of every count
+  series in each world, per location and horizon, without noise. The planted
+  effect is `truth.A / truth.B`, worked out by the generator, so it stays
+  right with lags, delays, transforms and a saturating rate.
+
+A warning is printed if A and B differ before `at`: the training data then
+already depends on what the probe takes away. A parent with
+`standardize: true` does this, because the event moves its spread.
+
+`tools/chap_probe.py` runs CHAP models on every probe in a run or sweep and
+scores the answers:
+
+```bash
+dsl run scenario.yaml --out data/
+uv run tools/chap_probe.py data/ --models models.yaml --par 8
+```
+
+It writes `probe_results.csv` (one row per horizon) and `probe_summary.csv`
+with `capture`: 100 · log(forecast A / forecast B) / log(truth A / truth B),
+at the horizon where the truth moves most. 100 is the whole planted effect, 0
+is no reaction. See the script's docstring for `models.yaml`.
+
 ## Output
 
 | File | When | Contents |
@@ -472,6 +526,7 @@ seed: { sweep: { from: 42, to: 61 } }    # 20 datasets -> out/study/seed_42/ …
 | `folds/fold_N/{train,test}.csv` | with `split:` | One folder per fold, ready to use unsliced. |
 | `folds/report.{md,json}` | with `split:` | Per-fold sizes, coverage, missing values, and every planted feature per side — the count, the exact periods it sits at, and which locations drew it. Plus a warning for any fold whose test half lacks a kind the scenario plants. |
 | `metadata.json` | always | The ground truth: seed, lags, weights, transforms, rates, generators, version, resolved scenario. Feed back to `dsl run` to reproduce byte-for-byte. |
+| `probes/<name>/{A,B}/data.csv`, `probe.json` | with `probes:` | The A/B pair a model is asked about, cut after the forecast window, and the noise-free truth of both. See [Probes](#probes-ask-a-model-what-one-event-did). |
 | `plot.{html,png,svg,pdf}` | with `--plot` | Faceted series over time, one line per location, a gridline on every year, the evaluation boundary marked. |
 
 Same scenario + seed → identical files, **on the same version**. Changing how

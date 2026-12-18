@@ -33,5 +33,5 @@ series:
       distribution: negative_binomial # overdispersed, like real surveillance
       overdispersion: 5.0
     depends_on:
-      - { series: rainfall, lag: 2, weight: 1.5 }
-      - { series: mean_temperature, lag: 1, weight: 1.0 }
+      - { series: rainfall, lag: 2, weight: 1.5, standardize: true }
+      - { series: mean_temperature, lag: 1, weight: 1.0, standardize: true }

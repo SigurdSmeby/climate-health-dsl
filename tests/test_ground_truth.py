@@ -55,7 +55,7 @@ def test_recovers_known_lag_from_aperiodic_driver():
                     # so the seasonal baseline cannot confound the lag.
                     "params": {"mean": 10.0, "amplitude": 0.0, "noise": 2.0},
                 }, {"name": "disease_cases", "counts": {}, "depends_on": [
-                    {"series": "rainfall", "lag": TRUE_LAG, "weight": 2.0}
+                    {"series": "rainfall", "lag": TRUE_LAG, "weight": 2.0, "standardize": True}
                 ]}],
         }
     )
@@ -78,7 +78,7 @@ def test_recovery_is_stable_across_seeds():
                         "generate": "seasonal_smooth",
                         "params": {"mean": 10.0, "amplitude": 0.0, "noise": 2.0},
                     }, {"name": "disease_cases", "counts": {}, "depends_on": [
-                        {"series": "rainfall", "lag": TRUE_LAG, "weight": 2.0}
+                        {"series": "rainfall", "lag": TRUE_LAG, "weight": 2.0, "standardize": True}
                     ]}],
             }
         )
@@ -105,7 +105,7 @@ def test_seasonal_driver_recovers_lag_within_one_period():
                     "generate": "seasonal_spike",
                     "params": {"spike_center": 20, "spike_width": 4.0},
                 }, {"name": "disease_cases", "counts": {}, "depends_on": [
-                    {"series": "rainfall", "lag": TRUE_LAG, "weight": 2.0}
+                    {"series": "rainfall", "lag": TRUE_LAG, "weight": 2.0, "standardize": True}
                 ]}],
         }
     )
@@ -147,12 +147,12 @@ def test_every_disease_is_counted_against_the_recorded_population():
                 {
                     "name": "dengue",
                     "counts": {},
-                    "depends_on": [{"series": "rainfall", "lag": 1, "weight": 1.0}],
+                    "depends_on": [{"series": "rainfall", "lag": 1, "weight": 1.0, "standardize": True}],
                 },
                 {
                     "name": "disease_cases",
                     "counts": {},
-                    "depends_on": [{"series": "rainfall", "lag": 2, "weight": 1.0}],
+                    "depends_on": [{"series": "rainfall", "lag": 2, "weight": 1.0, "standardize": True}],
                 },
             ],
         }
