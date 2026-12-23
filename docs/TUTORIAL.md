@@ -1,11 +1,14 @@
-# Tutorial: your first scenario
+# Tutorial: make a dataset
 
 A hands-on path through the file `dsl new` writes for you. Every step edits one
 thing in that file and shows you what changed in the data.
 
-New here? Start at the top and work down. Looking something up instead? See the
-[reference](REFERENCE.md). Want to know *why* the disease signal is built the
-way it is? [Concepts](CONCEPTS.md).
+- **New here?** Follow steps 1 to 8. After that you can make a dataset of your own.
+- **Been here before?** Go to [linked series](#9-link-series-together),
+  [other response shapes](#10-shape-the-response-beyond-a-straight-line),
+  [many datasets at once](#11-go-further) or [CHAP evaluation](#12-evaluate-a-model-with-chap).
+- **Want to know if a model learned the right thing?** That is the other route:
+  [Testing a CHAP model](TESTING_A_MODEL.md). It starts from a ready-made test.
 
 ## 1. Write a scenario
 
@@ -28,6 +31,19 @@ the plot every time you save, so keep it running while you read on.
 
 If no tab opens, open `out/my_scenario/plot.html` yourself — `--watch` only
 controls auto-reload, not whether the file is written.
+
+To see in words what a scenario plants, use another terminal. This writes nothing:
+
+```bash
+uv run dsl check my_scenario.yaml
+```
+
+```
+1 dataset
+rainfall -> disease_cases, 2 periods later
+mean_temperature -> disease_cases, 1 period later
+No probes, so there is nothing to ask a model. To test one, start from: dsl new --template effect
+```
 
 ## 3. The shape of the run
 
@@ -106,18 +122,31 @@ whole case counts drawn against the location's population, rather than a plain
 number. [Concepts](CONCEPTS.md) explains that model.
 
 `lag: 2` is **the ground truth you are planting** — the disease reacts two
-months after the rain, so a July rainfall peak shows up as a September peak in
-`disease_cases`. That offset is the whole point of the tool: a forecasting
+months after the rain. That offset is the whole point of the tool: a forecasting
 model claiming to have found a two-month lag can be checked against the two you
 wrote.
+
+In the plot the rain peaks in July, but the disease peaks in August and not in
+September. That is because temperature drives it too. On its own the rain would
+give a peak in September, and the temperature one in May; together they land in
+between. So you cannot read a lag straight off a plot, and a model has to do
+better than that.
 
 `standardize: true` puts the rain on a common scale first, so `weight: 1.5`
 means 1.5 per standard deviation of rain. Leave it out and the weight is per
 millimetre: 25 mm times 1.5 pushes every wet month to `max_rate`, and the
 season disappears.
 
-**Try it:** change `lag` to `6` and save. The disease peak slides six months
-after the rainfall peak. The first six `disease_cases` go blank, because there
+There is a second way to say how strong a link is, and it is the one to use for
+[testing a model](TESTING_A_MODEL.md):
+
+| Write | It means | Use it when |
+|---|---|---|
+| `weight: 1.5` with `standardize: true` | 1.5 per standard deviation of rain | You want a realistic season, and to weigh rain against temperature. |
+| `effect: { ratio: 3, per: 100 }` | 100 mm gives 3 times as many cases | You want to ask a model what one storm did. |
+
+**Try it:** change the rain's `lag` to `6` and save. The disease now peaks in the
+winter, around January. The first six `disease_cases` go blank, because there
 is no rainfall yet for them to react to — that blanked warm-up *is* the lag,
 made visible.
 
@@ -150,6 +179,12 @@ That report answers the question a split cannot: **does every fold still test
 what you planted?** It counts each planted feature on both sides of every fold,
 and warns about any fold whose test half holds none — a fold that would score
 well on recovering something it never contained.
+
+**That is the basics.** From here you can go two ways: ask a model about a planted
+effect, in [Testing a CHAP model](TESTING_A_MODEL.md), or make richer data below.
+For a model test, start from its templates and not from this file: `standardize`
+measures the rain by its spread over the whole series, so taking one storm away
+would change the training data as well.
 
 ## 9. Link series together
 
@@ -250,7 +285,22 @@ Fifteen datasets covering three lags at five effect strengths — enough to ask
 at what point a model stops recovering what you planted. See
 [REFERENCE.md](REFERENCE.md#sweeps-one-scenario-many-datasets) for the rules.
 
-### Skip the typing: presets
+## 12. Evaluate a model with CHAP
+
+For ordinary forecast scores, give the data to `chap eval`. It reads
+`simulated_data.csv` as it is. How to install CHAP and get the model is in
+[the testing guide](TESTING_A_MODEL.md#1-get-chap-and-a-small-model).
+
+```bash
+chap eval ~/chap-models/minimalist_configurable_model out/my_scenario/simulated_data.csv eval.nc
+chap export-metrics --input-files eval.nc --output-file metrics.csv
+```
+
+CHAP makes its own splits, so it does not use `folds/`. The scores say how close
+the forecasts were, not whether the model learned the right thing. For that, see
+[Testing a CHAP model](TESTING_A_MODEL.md).
+
+## Skip the typing: presets
 
 Everything in this tutorial was written by hand so you could see what each
 field does. Once you know, `preset:` gives you a whole scenario and your file
@@ -281,7 +331,7 @@ A preset is an ordinary scenario file, so `dsl run` one directly to see what it
 produces. See [REFERENCE.md](REFERENCE.md#presets-start-from-a-scenario-write-only-the-difference)
 for the merge rules.
 
-The four bundled [examples](../examples/) each show one thing in full:
+The bundled [examples](../examples/) each show one thing in full:
 [`minimal`](../examples/minimal.yaml),
 [`from_real_climate`](../examples/from_real_climate.yaml) (real CSV climate),
 [`linked_series`](../examples/linked_series.yaml) (chains and shared shocks),
@@ -289,6 +339,7 @@ and [`cross_validation`](../examples/cross_validation.yaml).
 
 ## Where to next
 
+- **[Testing a CHAP model](TESTING_A_MODEL.md)** — ask a model what it learned, and score the answer.
 - **[Reference](REFERENCE.md)** — every field, generator, transform and emitter.
 - **[Concepts](CONCEPTS.md)** — how the disease signal is built, and why.
 - **[How-to](HOW_TO.md)** — add a new generator, transform or emitter.

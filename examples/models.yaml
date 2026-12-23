@@ -1,0 +1,31 @@
+# Which CHAP models `dsl test` should ask. This file belongs to DSL: CHAP never
+# reads it.
+#
+#   uv run dsl test effect.yaml --models examples/models.yaml
+#
+# One block per model. The name is yours to choose, and is what the results show.
+
+linear:
+  # The model's folder, the one with an `MLproject` file in it.
+  path: ~/chap-models/minimalist_configurable_model
+  # Passed on to the model. What it accepts is listed in its `MLproject`.
+  config:
+    user_option_values: { n_lags: 3 }         # looks 3 months back
+
+# The same model with another setting is a new block with a new name. Remove the
+# `#` to compare the two.
+#linear_6lags:
+#  path: ~/chap-models/minimalist_configurable_model
+#  config:
+#    user_option_values: { n_lags: 6 }
+
+# A model that runs in Docker. It only uses the columns you name here.
+#ewars:
+#  path: ~/chap-models/ewars_template
+#  config:
+#    additional_continuous_covariates: [rainfall]
+#    user_option_values: { n_lags: 3 }
+
+# Two more settings, for models that need them:
+#   max_horizon: 3                            # forecasts at most 3 periods
+#   noise_columns: { mean_temperature: 25 }   # needs a column your test lacks

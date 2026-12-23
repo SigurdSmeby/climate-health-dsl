@@ -375,7 +375,8 @@ def test_the_evaluation_preset_follows_the_fold_count(tmp_path, k):
 
 @pytest.mark.parametrize("path", [
     *(f"examples/{name}.yaml" for name in
-      ("minimal", "from_real_climate", "linked_series", "cross_validation")),
+      ("minimal", "from_real_climate", "linked_series", "cross_validation",
+       "real_climate_test")),
     *(f"src/dsl/presets/{name}.yaml" for name in available()),
 ])
 def test_a_bundled_scenario_is_not_stuck_at_its_ceiling(path):

@@ -308,7 +308,7 @@ A new output type is one self-registering file — see the [how-to](HOW_TO.md).
 |---|---|
 | `dsl new [path]` | Write a commented starter scenario. `-f` overwrites, `-t NAME` copies a preset instead. |
 | `dsl run <scenario>` | Generate from a scenario YAML, or reproduce from a `metadata.json`. |
-| `dsl check <scenario>` | Show how many datasets it makes and what each setting plants, with all errors and warnings. Writes nothing. |
+| `dsl check <scenario>` | Show how many datasets it makes and what is planted, with all errors and warnings: the effect of each setting with `probes:`, otherwise what drives what and how much later. Writes nothing. |
 | `dsl test <scenario or folder>` | Generate the data, ask CHAP models every probe, print the scores. Needs `--models`; see [Probes](#probes-ask-a-model-what-one-event-did). |
 | `dsl list` | List the registered generators, transforms, emitters and presets. |
 
@@ -548,7 +548,7 @@ whole window. 100 is all of it, 0 is no reaction. With one affected month it is
 `reported` and `truth` are read at the horizon where the truth moves most. A
 control, where nothing was planted, is read at the horizon used by the planted
 runs with the most similar settings, so a false effect shows up there. If the sweep has none, pass
-`--score-at` with the horizon to read. [Describe the model](TESTING_A_MODEL.md#2-describe-the-model)
+`--score-at` with the horizon to read. [Test your own model](TESTING_A_MODEL.md#test-your-own-model)
 explains `models.yaml`.
 
 **Saved answers.** Each answer is kept in `probes/<name>/results/<model>.json`,
