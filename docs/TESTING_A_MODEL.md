@@ -133,31 +133,34 @@ test data you already have, give the folder instead of the scenario:
 ## 5. Read the result
 
 ```
- ratio  model  truth  model says  lowest  highest capture   found  n
-  1.00 linear   1.00        0.97    0.91     1.13       - control  5
-  3.00 linear   3.00        2.92    2.75     3.29      97    100%  5
+ ratio  model planted model says lowest highest  found
+   1.0 linear    none      0.97x  0.91x   1.13x      -
+   3.0 linear   3.00x      2.92x  2.75x   3.29x 5 of 5
 ```
 
-There is one row per setting and model. `truth`, `model says` and `capture` are
-medians over the repeats, and `n` is how many there are.
+There is one row per setting and model, over all the repeats:
 
-- **truth**: how many times more cases the storm really gave.
-- **model says**: how many times more the model forecast. `lowest` and `highest`
-  are the single datasets furthest out.
-- **capture**: how much of the effect the model found. 100 is all of it, 0 is
-  none, below 0 is the wrong direction, well above 100 is an overreaction.
-- **found**: the share of datasets with capture between 50 and 150. That
-  range is a convention; pick your own and state it.
+- **planted**: how many times as many cases the storm really gave. `none` is the
+  control.
+- **model says**: the model's middle answer. `lowest` and `highest` are the
+  single datasets furthest out.
+- **found**: how many answers caught between 50 and 150 % of the effect. That
+  range is a convention; if you quote it, state it.
 
-**Read the control first.** It should report about 1.0. Here it does, so the
-model found the effect and did not invent one. A control has no `capture`, since
-there was nothing to find.
+**Read the control first.** The model should say about 1x there. Here it does,
+so it found the effect and did not invent one.
 
-Look at the spread too, not only the median. If single controls reach 1.5, then
+Look at the spread too, not only the median. If single controls reach 1.5x, then
 finding a 1.5x effect in one dataset proves little.
 
-Two files in the output folder hold the details: `probe_summary.csv` has one row
-per dataset (`model says` is called `reported` there), and `probe_results.csv`
+Open `out/rain_test/results.html` to look closer. Every dataset is a dot next to
+the truth, so a model that invents effects shows up at once. Click a row to see
+the effect period by period, and a dot to see that dataset and its forecast. It
+is one file that works offline, so you can send it to someone.
+
+Two more files in the folder hold the numbers: `probe_summary.csv` has one row
+per dataset (`model says` is called `reported` there, and `capture` is the share
+of the effect the model caught, where 100 is all of it), and `probe_results.csv`
 has the forecast month by month.
 
 ## What to test next
@@ -190,7 +193,7 @@ that looks 3 months back cannot see a delay of 5.
 | "the forecast covers 1 to ..." | The effect lands after the forecast ends. Raise the probe's `horizon`. |
 | "event does not fire in period 119" | The probed event needs that period in `at:`. |
 | "answers have no 'reported'" | Nothing was planted, and no other run shows which month to read. Pass `--score-at 3` with the month you expect. |
-| Every truth is 1.0 | The `horizon` is shorter than the lag, or the ratio is 1.0. |
+| Every `planted` is `none` | The `horizon` is shorter than the lag, or the ratio is 1.0. |
 
 ## See also
 

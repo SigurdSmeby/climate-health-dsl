@@ -535,7 +535,7 @@ Given a folder that `dsl run` wrote, it asks about that data and generates
 nothing. It needs `uv pip install -e ".[chap]"`; without that,
 `uv run tools/chap_probe.py <folder> --models models.yaml` does the same.
 
-It writes `probe_results.csv` (one row per horizon) and `probe_summary.csv`
+It writes `results.html`, a page to look at the answers in, `probe_results.csv` (one row per horizon) and `probe_summary.csv`
 with `capture`: how much of the planted effect the model forecast, over the
 whole window. 100 is all of it, 0 is no reaction. With one affected month it is
 100 · log(forecast A / forecast B) / log(truth A / truth B).

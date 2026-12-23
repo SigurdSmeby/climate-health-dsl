@@ -21,6 +21,7 @@ from pydantic import ValidationError
 
 from dsl import __version__
 from dsl._output import _PLOT_FORMATS, _numbered_dir_suffix, _run_name
+from dsl._report import REPORT_NAME
 from dsl._scenario import (
     _friendly_error,
     _load_and_parse,
@@ -223,7 +224,7 @@ def _at_ceiling(config: ScenarioConfig) -> list[str]:
 
 # What `dsl test` writes beside the data: scores worked out from the
 # saved answers, which running it again rebuilds in seconds.
-_SCORE_NAMES = frozenset({"probe_results.csv", "probe_summary.csv"})
+_SCORE_NAMES = frozenset({"probe_results.csv", "probe_summary.csv", REPORT_NAME})
 
 
 def _drop_scores(out_dir: Path) -> None:

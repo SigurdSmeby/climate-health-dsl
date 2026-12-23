@@ -57,7 +57,7 @@ def folder(tmp_path, monkeypatch):
         (probe / world).mkdir(parents=True)
         (probe / world / "data.csv").write_text(f"time_period,location\n{world},a\n")
     (probe / "probe.json").write_text(json.dumps(
-        {"horizon": 2, "truth": {"cases": {"a": {"A": [1, 3], "B": [1, 1]}}}}))
+        {"horizon": 2, "event": "e", "last_training_period": "A", "truth": {"cases": {"a": {"A": [1, 3], "B": [1, 1]}}}}))
     calls = []
 
     def forecast(model, csv, drop, horizon, work):
@@ -96,7 +96,7 @@ def test_an_answer_is_reused_until_settings_or_data_change(folder, capsys):
     assert folder()[0] == 0                 # nothing changed
     assert folder(lags=6)[0] == 2
     assert "config changed" in capsys.readouterr().out
-    (folder.probe / "A/data.csv").write_text("time_period,location\nnew,a\n")
+    (folder.probe / "A/data.csv").write_text("time_period,location\nA,a\nnew,a\n")
     assert folder(lags=6)[0] == 2
 
 
@@ -143,5 +143,5 @@ def test_the_table_marks_controls_and_counts_only_planted_answers():
                              _answer("p2", [1, 1], [1, 3]).assign(ratio=3.0, seed=2),
                              _answer("c1", [1, 2], [1, 1]).assign(ratio=1.0, seed=1)]))
     control, planted = table(s).splitlines()[1:]
-    assert control.split() == ["m", "1.00", "1.00", "2.00", "2.00", "2.00", "-", "control", "1"]
-    assert planted.split() == ["m", "3.00", "3.00", "2.00", "1.00", "3.00", "50", "50%", "2"]
+    assert control.split() == ["m", "1.0", "none", "2.00x", "2.00x", "2.00x", "-"]
+    assert planted.split() == ["m", "3.0", "3.00x", "2.00x", "1.00x", "3.00x", "1", "of", "2"]

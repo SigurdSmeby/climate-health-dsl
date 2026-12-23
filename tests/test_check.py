@@ -69,7 +69,7 @@ def test_test_goes_from_scenario_to_table_and_picks_up_again(tmp_path, chap, cap
     command = ["test", str(_scenario(tmp_path)), "--models", "models.yaml"]
     assert main(command) == 0 and len(chap) == 8           # 4 datasets, A and B
     out = capsys.readouterr().out
-    assert "control" in out and "2.00" in out
+    assert "none" in out and "2.00x" in out and (tmp_path / "out/rain/results.html").exists()
     assert len(json.loads((tmp_path / "out/rain/sweep.json").read_text())["runs"]) == 4
     assert main(command) == 0 and len(chap) == 8           # nothing asked again
     assert main(["test", "out/rain", "--models", "models.yaml"]) == 0 and len(chap) == 8

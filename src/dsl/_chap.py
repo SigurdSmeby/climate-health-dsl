@@ -17,7 +17,7 @@ models.yaml:
       max_horizon: 3                       # forecasts at most 3 periods
       noise_columns: { mean_temperature: 25 }   # required column, filled with N(25, 1)
 
-Writes data/probe_results.csv, one row per dataset, probe, model, location and
+Writes results.html, a page to look at the answers in, and data/probe_results.csv, one row per dataset, probe, model, location and
 horizon, and data/probe_summary.csv, one row per dataset, probe, model and
 location:
 
@@ -54,6 +54,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import yaml
+
+from dsl._report import write_results_page
 
 
 def model_path(model: dict) -> str:
@@ -170,6 +172,7 @@ def _safe(job):
 
 def run_all(jobs: list, par: int) -> int:
     """Run jobs in separate processes (HDF5 is not thread-safe), retrying failures twice."""
+    live = sys.stdout.isatty()   # a log file gets a line per job instead
     for attempt in range(3):
         failed, done, started = [], 0, time.time()
         try:
@@ -177,12 +180,20 @@ def run_all(jobs: list, par: int) -> int:
                 for done, (job, where, status) in enumerate(pool.map(_safe, jobs), 1):
                     eta = time.strftime("%H:%M", time.localtime(
                         started + (time.time() - started) * len(jobs) / done))
-                    print(time.strftime("%H:%M:%S"), f"[{done}/{len(jobs)}] ETA {eta}",
-                          where, status, flush=True)
-                    if status.startswith("FAILED"):
+                    bad = status.startswith("FAILED")
+                    if bad:
                         failed.append(job)
+                    if live and not bad:
+                        # One line that rewrites itself; \033[K clears what was longer.
+                        print(f"\r[{done}/{len(jobs)}] done, finished around {eta}\033[K",
+                              end="", flush=True)
+                    else:
+                        print("\r\033[K" if live else "", time.strftime("%H:%M:%S"),
+                              f" [{done}/{len(jobs)}] ETA {eta} {where} {status}", sep="", flush=True)
         except BrokenProcessPool:
             failed += jobs[done:]
+        if live:
+            print()
         if not failed:
             return 0
         print(f"attempt {attempt + 1}: {len(failed)} failed, retrying", flush=True)
@@ -270,16 +281,19 @@ def table(summary: pd.DataFrame) -> str:
     keys = [c for c in summary.columns if c not in scores]
     # A column that never varies only widens the table. The model always shows.
     keys = [k for k in keys if k == "model" or summary[k].nunique(dropna=False) > 1]
+    def x(value: float) -> str:
+        return "-" if np.isnan(value) else f"{value:.2f}x"
+
     rows = []
     for key, g in summary.groupby(keys, dropna=False):
-        planted = g.capture.notna()
-        found = f"{100 * g.capture[planted].between(50, 150).mean():.0f}%" if planted.any() else "control"
-        rows.append({**dict(zip(keys, key)), "truth": g.truth.median(), "model says": g.reported.median(),
-                     "lowest": g.reported.min(), "highest": g.reported.max(),
-                     "capture": g.capture.median(), "found": found, "n": len(g)})
-    out = pd.DataFrame(rows)
-    out["capture"] = out.capture.map(lambda v: "-" if np.isnan(v) else f"{v:.0f}")
-    return out.to_string(index=False, na_rep="-", float_format=lambda v: f"{v:.2f}")
+        planted = g[g.capture.notna()]
+        close = planted.capture.between(50, 150).sum()
+        rows.append({**dict(zip(keys, key)),
+                     "planted": x(g.truth.median()) if len(planted) else "none",
+                     "model says": x(g.reported.median()),
+                     "lowest": x(g.reported.min()), "highest": x(g.reported.max()),
+                     "found": f"{close} of {len(planted)}" if len(planted) else "-"})
+    return pd.DataFrame(rows).to_string(index=False, na_rep="-")
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -346,9 +360,11 @@ def ask(data: Path, models: dict, names: list[str], par: int, score_at: int | No
         print(f"note: {unchecked} saved answers do not say what made them, so they are used as they are. "
               "Delete their results/ folders to run them again.")
 
-    jobs = [(p, n, models[n]) for n in names for p in probes]
-    print(f"{len(probes)} probes x {len(names)} models = {len(jobs)} jobs", flush=True)
-    failed = run_all(jobs, par)
+    asked = [(p, n, models[n]) for n in names for p in probes]
+    jobs = [(p, n, m) for p, n, m in asked
+            if not (p / "results" / f"{n}.json").exists() or outdated(p, n, m)]
+    print(f"{len(asked)} answers needed: {len(asked) - len(jobs)} already saved, {len(jobs)} to run", flush=True)
+    failed = run_all(jobs, par) if jobs else 0
 
     long = collect(data, models)
     if long.empty:
@@ -360,8 +376,12 @@ def ask(data: Path, models: dict, names: list[str], par: int, score_at: int | No
         print(f"warning: {summary.horizon.isna().sum()} answers have no 'reported': nothing was planted "
               "there, or the model forecasts too few months. Pass --score-at with the month to read.")
     print(f"\n{table(summary)}\n")
-    print("Each value is A / B: how many times as many cases the event gave. Read the controls "
-          "first: they\nshould say 1. found = share with capture 50-150. More: docs/TESTING_A_MODEL.md")
+    print("planted     how many times as many cases the event really gave\n"
+          "model says  the model's middle answer, then its lowest and highest\n"
+          "found       answers that caught 50-150% of the effect\n"
+          "Start with the rows where nothing was planted: the model should say about 1x there.\n")
+    page = write_results_page(data, long, summary)
     print(f"wrote {data / 'probe_results.csv'} and probe_summary.csv; {failed} failed")
+    print(f"open {page} to look closer")
     return 1 if failed else 0
 

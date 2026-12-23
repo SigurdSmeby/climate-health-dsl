@@ -78,8 +78,12 @@ def _span(values: pd.Series, form: str) -> str:
     return low if low == high else f"{low}-{high}"
 
 
-def _describe(out_dir: Path) -> str:
-    """What is in a run or sweep: how many datasets, and what each setting plants."""
+def _describe(out_dir: Path, effects: bool = True) -> str:
+    """What is in a run or sweep: how many datasets, and what each setting plants.
+
+    ``effects=False`` leaves out the table of effects, for `dsl test`, whose
+    own table shows them next to the answers.
+    """
     index = out_dir / _SWEEP_INDEX_NAME
     lines = ["1 dataset"]
     if index.exists():
@@ -101,7 +105,8 @@ def _describe(out_dir: Path) -> str:
             if len(hit) < len(g):
                 what += f" (in {len(hit)} of {len(g)})"
         rows.append({**dict(zip(keys, key)), "planted": what})
-    lines.append(pd.DataFrame(rows).to_string(index=False))
+    if effects:
+        lines.append(pd.DataFrame(rows).to_string(index=False))
     if planted.after.notna().all():
         lines.append(
             "note: no control. Without a setting that plants nothing (ratio 1.0), "
@@ -156,5 +161,5 @@ def test(args: argparse.Namespace) -> int:
         if code != 0:
             return code
         print(f"Generated {data}/")
-    print(_describe(data), flush=True)
+    print(_describe(data, effects=False), flush=True)
     return ask(data, models, names, args.par, args.score_at)

@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Results</title>
+<style>
+:root { color-scheme: light; --page:#f9f9f9; --surface:#fff; --ink:#191919; --ink2:#666; --grid:#e7e7e7;
+  --axis:#c2c2c2; --one:#257de0; --two:#f47230; --pick:#eef5fd; }
+@media (prefers-color-scheme: dark) { :root { color-scheme: dark; --page:#0b0b0b; --surface:#191919; --ink:#efefef;
+  --ink2:#9c9c9c; --grid:#303030; --axis:#474747; --one:#338ced; --two:#e76624; --pick:#1d2a3a; } }
+@media print { .controls, .step { display:none } }
+* { box-sizing:border-box }
+body { margin:0; background:var(--page); color:var(--ink); font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif }
+main { max-width:1120px; margin:0 auto; padding:28px 20px 60px }
+h1 { font-size:26px; margin:0; overflow-wrap:anywhere } h2 { font-size:17px; margin:0 0 2px }
+p { margin:0 0 12px; color:var(--ink2); max-width:75ch }
+section { background:var(--surface); border-radius:10px; padding:18px 20px; margin-top:16px }
+.controls { display:flex; flex-wrap:wrap; gap:14px; margin-top:16px }
+label { color:var(--ink2) } select, button { font:inherit; color:var(--ink); background:var(--surface);
+  border:1px solid var(--axis); border-radius:6px; padding:4px 8px; max-width:100% }
+.scroll { overflow-x:auto }
+table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums }
+th { font-weight:500; color:var(--ink2); text-align:right; padding:4px 8px; white-space:nowrap; vertical-align:bottom }
+td { text-align:right; padding:0 8px; white-space:nowrap; border-top:1px solid var(--grid) }
+th.plot, td.plot { width:60%; min-width:300px; padding:0; text-align:left }
+tbody tr { cursor:pointer } tbody tr:hover, tbody tr.on { background:var(--pick) }
+tbody tr:focus-visible, button:focus-visible, select:focus-visible { outline:2px solid var(--one); outline-offset:-2px }
+svg { display:block; width:100%; overflow:visible } svg text { fill:var(--ink2); font-size:12px }
+.legend { display:flex; flex-wrap:wrap; gap:4px 18px; color:var(--ink2); font-size:13px; margin:6px 0 }
+.legend svg { display:inline-block; width:22px; height:10px; vertical-align:middle; margin-right:6px }
+.two { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr)); gap:8px 32px }
+.two > div { min-width:0 } h3 { font-size:14px; margin:10px 0 0; font-weight:600 }
+.step { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0 }
+.note { border-left:3px solid var(--two); padding-left:12px; color:var(--ink) }
+#tip { position:fixed; pointer-events:none; background:var(--surface); border:1px solid var(--axis); border-radius:6px;
+  padding:6px 10px; font-size:13px; box-shadow:0 2px 10px rgba(0,0,0,.15); display:none; z-index:9; max-width:320px }
+#tip b { font-variant-numeric:tabular-nums } #tip div { color:var(--ink2) } #tip div b { color:var(--ink) }
+</style>
+</head>
+<body>
+<main>
+<h1 id="title"></h1>
+<p id="about"></p>
+<div class="controls" id="controls"></div>
+
+<section>
+  <h2>What the model said the event did</h2>
+  <p>Each dot is one dataset (and location, if there are several): how many times as many cases the model forecast because of the event. The upright
+  mark is the truth. Read the controls first: nothing was planted there, so the dots should sit at 1x.
+  Click a row to see it below.</p>
+  <p class="note" id="unread" hidden>These answers have no month to read, because nothing was planted in any of them.
+  Run the test again with <code>--score-at</code> and the month you expect.</p>
+  <div class="legend" id="legend1"></div>
+  <div class="scroll"><table id="overview"></table></div>
+  <p style="margin-top:12px">Middle, lowest and highest are over the answers in the row, one per dataset and location. Found counts the answers
+  that caught 50 to 150 % of the effect.</p>
+</section>
+
+<section>
+  <h2>Period by period</h2>
+  <p id="month-about"></p>
+  <div class="legend" id="legend2"></div>
+  <div id="months"></div>
+</section>
+
+<section>
+  <h2>One dataset</h2>
+  <div class="step"><button id="prev">Previous</button><select id="pick" aria-label="Dataset"></select><button id="next">Next</button></div>
+  <p id="one-about"></p>
+  <div class="two">
+    <div><h3>What the model was shown</h3><div id="history"></div></div>
+    <div><h3 id="fc-title"></h3><div class="legend" id="legend3"></div><div id="forecast"></div></div>
+  </div>
+</section>
+</main>
+<div id="tip" role="status"></div>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+"use strict";
+const D = JSON.parse(document.getElementById("data").textContent);
+const $ = id => document.getElementById(id);
+const css = n => `var(--${n})`;
+
+// --- small helpers. Names come from the scenario, so they only ever go in as text.
+function el(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) k === "text" ? n.textContent = v : n.setAttribute(k, v);
+  n.append(...kids); return n;
+}
+function svg(tag, attrs = {}, text) {
+  const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  if (text !== undefined) n.textContent = text; return n;
+}
+const median = xs => { const s = xs.filter(x => x != null).sort((a, b) => a - b), m = s.length >> 1;
+  return !s.length ? null : s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const times = v => v == null ? "–" : v.toFixed(2) + "x";
+const count = v => v == null ? "–" : v >= 100 ? Math.round(v).toLocaleString("en") : String(+v.toFixed(2));
+const uniq = xs => [...new Set(xs)];
+const ratios = a => a.forecast_A.map((v, i) => Math.max(v, .5) / Math.max(a.forecast_B[i], .5));
+const truths = a => a.truth_A.map((v, i) => v / a.truth_B[i]);
+
+function tip(event, head, rows) {
+  const t = $("tip"); t.replaceChildren(el("b", { text: head }));
+  for (const [value, name] of rows) t.append(el("div", {}, el("b", { text: value }), " " + name));
+  t.style.display = "block";
+  t.style.left = Math.min(event.clientX + 14, innerWidth - t.offsetWidth - 8) + "px";
+  t.style.top = Math.min(event.clientY + 14, innerHeight - t.offsetHeight - 8) + "px";
+}
+const hide = () => $("tip").style.display = "none";
+
+function legend(where, items) {
+  $(where).replaceChildren(...items.map(([kind, colour, name]) => {
+    const s = svg("svg", { viewBox: "0 0 22 10", "aria-hidden": "true" });
+    s.append(kind === "dot" ? svg("circle", { cx: 11, cy: 5, r: 4, fill: css(colour) })
+      : kind === "tick" ? svg("line", { x1: 11, x2: 11, y1: 0, y2: 10, stroke: css(colour), "stroke-width": 2 })
+      : svg("line", { x1: 0, x2: 22, y1: 5, y2: 5, stroke: css(colour), "stroke-width": kind === "thin" ? 1 : 2,
+        "stroke-dasharray": kind === "dash" ? "5 3" : "none", opacity: kind === "thin" ? .5 : 1 }));
+    return el("span", {}, s, name);
+  }));
+}
+
+// Ticks for a ratio axis, which is logarithmic: 2x and 0.5x are equally far from 1x.
+// Rounder numbers go first, and a tick is left out where it would crowd one already there.
+function ratioTicks(lo, hi, most) {
+  const gap = Math.log(hi / lo) / most, out = [];
+  for (const v of [1, 2, .5, 5, .2, 10, .1, 3, 20, 50, 100, .05, .02, .01, 200, 500, 1000, 1.5, .7, 4, 7, 1.25, .8, 30])
+    if (v >= lo && v <= hi && out.every(u => Math.abs(Math.log(u / v)) >= gap)) out.push(v);
+  return out.sort((a, b) => a - b);
+}
+function niceTicks(lo, hi) {
+  const raw = (hi - lo) / 5 || 1, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].map(k => k * mag).find(s => s >= raw);
+  const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi + step / 1e6; v += step) out.push(+v.toPrecision(12)); return out;
+}
+
+// --- a line chart with one crosshair that reads every named line.
+function lines(where, o) {
+  const W = Math.max(260, where.clientWidth), H = o.height, L = 48, R = 14, T = o.top ?? 10, B = o.axis === false ? 6 : 34;
+  const vals = o.lines.flatMap(l => l.values).filter(v => v != null && (!o.ratio || v > 0));
+  let lo = Math.min(...vals, ...(o.ratio ? [.8] : [])), hi = Math.max(...vals, ...(o.ratio ? [1.25] : []));
+  if (o.zero) lo = Math.min(0, lo);
+  if (!o.ratio && lo === hi) hi = lo + 1;
+  const f = o.ratio ? Math.log : v => v, pad = o.ratio ? .06 : 0, span = f(hi) - f(lo);
+  const n = o.labels.length, x = i => L + (n > 1 ? i / (n - 1) : .5) * (W - L - R);
+  const y = v => T + (1 - (f(v) - f(lo) + pad * span) / (span * (1 + 2 * pad))) * (H - T - B);
+  const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": o.name });
+  for (const t of o.ratio ? ratioTicks(lo, hi, 8) : niceTicks(lo, hi)) {
+    s.append(svg("line", { x1: L, x2: W - R, y1: y(t), y2: y(t), stroke: css(o.ratio && t === 1 ? "axis" : "grid") }),
+      svg("text", { x: L - 6, y: y(t) + 4, "text-anchor": "end" }, o.ratio ? t + "x" : t.toLocaleString("en")));
+  }
+  if (o.mark != null) s.append(svg("line", { x1: x(o.mark), x2: x(o.mark), y1: T, y2: H - B, stroke: css("ink2"), "stroke-width": 1.5, "stroke-dasharray": "6 4" }));
+  if (o.caption) s.append(svg("text", { x: L, y: 11 }, o.caption));
+  if (o.axis !== false) {
+    const every = Math.ceil(n / Math.max(2, Math.floor((W - L) / (o.tickWidth ?? 70))));
+    o.labels.forEach((t, i) => { if (i % every === 0) s.append(svg("text", { x: x(i), y: H - B + 16, "text-anchor": "middle" }, t)); });
+    if (o.xname) s.append(svg("text", { x: (L + W - R) / 2, y: H - 2, "text-anchor": "middle" }, o.xname));
+  }
+  for (const l of o.lines) {
+    let d = "", pen = false;
+    l.values.forEach((v, i) => { if (v == null) pen = false; else { d += `${pen ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`; pen = true; } });
+    s.append(svg("path", { d, fill: "none", stroke: css(l.colour), "stroke-width": l.thin ? 1 : 2, opacity: l.thin ? .3 : 1,
+      "stroke-linejoin": "round", "stroke-linecap": "round", "stroke-dasharray": l.dash ? "6 4" : "none" }));
+    if (l.dots) l.values.forEach((v, i) => { if (v != null) s.append(svg("circle", { cx: x(i), cy: y(v), r: 4.5, fill: css(l.colour), stroke: css("surface"), "stroke-width": 2 })); });
+  }
+  const hair = svg("line", { y1: T, y2: H - B, stroke: css("axis"), visibility: "hidden" }); s.append(hair);
+  s.addEventListener("pointermove", e => {
+    const i = Math.max(0, Math.min(n - 1, Math.round(((e.clientX - s.getBoundingClientRect().left) - L) / (W - L - R) * (n - 1))));
+    hair.setAttribute("x1", x(i)); hair.setAttribute("x2", x(i)); hair.setAttribute("visibility", "visible");
+    tip(e, (o.head ?? "") + o.labels[i], [...o.lines.filter(l => l.name).map(l => [(o.ratio ? times : count)(l.values[i]), l.name]), ...(o.extra?.(i) ?? [])]);
+  });
+  s.addEventListener("pointerleave", () => { hair.setAttribute("visibility", "hidden"); hide(); });
+  where.append(s);
+}
+
+// --- what is being looked at.
+const FILTERS = ["model", "probe", "series"];
+const at = Object.fromEntries(FILTERS.map(f => [f, D.answers[0][f]]));
+let rows = [], row = null, answer = null;
+const settingName = s => D.settings.map((k, i) => `${k} ${s[i] ?? "–"}`).join(", ") || "All datasets";
+const isControl = r => r.answers.every(a => a.capture == null);
+
+function group() {
+  const seen = new Map();
+  for (const a of D.answers) {
+    if (FILTERS.some(f => a[f] !== at[f])) continue;
+    const key = JSON.stringify(a.setting);
+    if (!seen.has(key)) seen.set(key, { key, setting: a.setting, answers: [] });
+    seen.get(key).answers.push(a);
+  }
+  rows = [...seen.values()].sort((p, q) => { for (let i = 0; i < p.setting.length; i++) {
+    const a = p.setting[i], b = q.setting[i];
+    if (a !== b) return typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b)); } return 0; });
+  // Keep the row and dataset when only the model changes, so models can be compared.
+  const planted = [...rows].sort((p, q) => Math.abs(Math.log(median(q.answers.map(a => a.truth)) || 1)) - Math.abs(Math.log(median(p.answers.map(a => a.truth)) || 1)));
+  row = rows.find(r => r.key === row?.key) ?? planted[0];
+  answer = row && (row.answers.find(a => a.dataset === answer?.dataset && a.location === answer?.location) ?? row.answers[0]);
+}
+
+function overview() {
+  const t = $("overview"), numbers = ["middle", "lowest", "highest", "found", "answers"];
+  t.replaceChildren();
+  const every = rows.flatMap(r => r.answers).flatMap(a => [a.reported, a.truth]).filter(v => v != null);
+  $("unread").hidden = every.length > 0;
+  const lo = Math.min(.8, ...every), hi = Math.max(1.25, ...every), names = D.settings.length ? D.settings : [""];
+  const head = el("tr", {}, ...names.map(k => el("th", { scope: "col", text: k }))), axisCell = el("th", { class: "plot" });
+  head.append(axisCell, ...numbers.map(k => el("th", { scope: "col", text: k }))); t.append(el("thead", {}, head));
+  const body = el("tbody"); t.append(body);
+  const cells = rows.map(r => {
+    const got = r.answers.map(a => a.reported).filter(v => v != null), planted = r.answers.filter(a => a.capture != null);
+    const tr = el("tr", { tabindex: 0, class: r === row ? "on" : "", "aria-label": settingName(r.setting) });
+    tr.append(...(D.settings.length ? r.setting : ["all"]).map(v => el("td", { text: v ?? "–" })));
+    const cell = el("td", { class: "plot" }); tr.append(cell);
+    const found = planted.length ? `${planted.filter(a => a.capture >= 50 && a.capture <= 150).length} of ${planted.length}` : "control";
+    tr.append(...[times(median(got)), times(got.length ? Math.min(...got) : null), times(got.length ? Math.max(...got) : null), found, r.answers.length].map(v => el("td", { text: v })));
+    const go = a => { row = r; answer = a ?? r.answers[0]; draw(); };
+    tr.addEventListener("click", e => go(e.target.closest("svg") && cell.near));
+    tr.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); [...$("overview").querySelectorAll("tbody tr")][rows.indexOf(row)].focus(); } });
+    body.append(tr); return cell;
+  });
+  const W = Math.max(280, axisCell.clientWidth), P = 24, x = v => P + (Math.log(v) - Math.log(lo)) / (Math.log(hi) - Math.log(lo)) * (W - 2 * P);
+  const ticks = ratioTicks(lo, hi, Math.floor(W / 44));
+  const top = svg("svg", { viewBox: `0 0 ${W} 18`, height: 18, "aria-hidden": "true" });
+  ticks.forEach(v => top.append(svg("text", { x: x(v), y: 13, "text-anchor": "middle" }, v + "x"))); axisCell.append(top);
+  rows.forEach((r, i) => {
+    const H = 34, s = svg("svg", { viewBox: `0 0 ${W} ${H}`, height: H, "aria-hidden": "true" });
+    ticks.forEach(v => s.append(svg("line", { x1: x(v), x2: x(v), y1: 0, y2: H, stroke: css(v === 1 ? "axis" : "grid") })));
+    const shown = r.answers.filter(a => a.reported != null), truth = median(r.answers.map(a => a.truth));
+    // Spread up and down only so that equal answers do not hide each other.
+    shown.forEach((a, k) => s.append(svg("circle", { cx: x(a.reported), cy: H / 2 + ((k * 7) % 5 - 2) * 3.5, r: a === answer ? 6 : 4.5,
+      fill: css("one"), "fill-opacity": a === answer ? 1 : .65, stroke: css(a === answer ? "ink" : "surface"), "stroke-width": 1.5 })));
+    // Last, so a tight cluster of dots cannot hide it.
+    if (truth != null) s.append(svg("line", { x1: x(truth), x2: x(truth), y1: 2, y2: H - 2, stroke: css("ink"), "stroke-width": 2 }));
+    s.addEventListener("pointermove", e => {
+      if (!shown.length) return;
+      const px = e.clientX - s.getBoundingClientRect().left;
+      const a = cells[i].near = shown.reduce((p, q) => Math.abs(x(q.reported) - px) < Math.abs(x(p.reported) - px) ? q : p);
+      tip(e, a.dataset === "." ? D.title : a.dataset, [[times(a.reported), "model"], [times(a.truth), "truth"], [a.location, "location"], [a.at, "periods after the event"]]);
+    });
+    s.addEventListener("pointerleave", () => { cells[i].near = null; hide(); });
+    cells[i].append(s);
+  });
+}
+
+function months() {
+  const where = $("months"); where.replaceChildren();
+  const n = Math.max(...row.answers.map(a => a.forecast_A.length)), over = (f, pick) => [...Array(n).keys()].map(i => pick(row.answers.map(a => f(a)[i]).filter(v => v != null)));
+  $("month-about").textContent = `${settingName(row.setting)}. A model that has learned the delay moves in the same period as the truth.` + (isControl(row) ? " This is a control: any bump is an effect the model made up." : "");
+  legend("legend2", [["line", "one", "Model, middle"], ["thin", "one", "Model, each dataset"], ["dash", "ink", "Truth, middle"]]);
+  lines(where, { name: "Effect per period after the event", height: 260, ratio: true, labels: [...Array(n).keys()].map(i => String(i + 1)), head: "Period ",
+    xname: "periods after the event", tickWidth: 30,
+    lines: [...row.answers.map(a => ({ values: ratios(a), colour: "one", thin: true })),
+      { name: "truth, middle", values: over(truths, median), colour: "ink", dash: true }, { name: "model, middle", values: over(ratios, median), colour: "one", dots: true }],
+    extra: i => { const v = row.answers.map(a => ratios(a)[i]).filter(v => v != null); return [[`${times(Math.min(...v))} to ${times(Math.max(...v))}`, "lowest to highest"]]; } });
+}
+
+function one() {
+  const a = answer, w = D.worlds[`${a.dataset}|${a.probe}|${a.location}`], labels = D.periods[w.periods];
+  const name = b => (b.dataset === "." ? D.title : b.dataset) + (uniq(D.answers.map(c => c.location)).length > 1 ? `, ${b.location}` : "");
+  $("pick").replaceChildren(...row.answers.map((b, i) => { const o = el("option", { value: i, text: name(b) }); o.selected = b === a; return o; }));
+  $("one-about").textContent = a.reported == null ? "" : `${a.at} periods after the event the model said ${times(a.reported)}, and the truth is ${times(a.truth)}.` + (a.capture == null ? " Nothing was planted here." : ` The model caught ${Math.round(a.capture)} % of the effect.`);
+  const past = $("history"); past.replaceChildren();
+  const cols = Object.keys(w.columns), end = w.at + 1;
+  cols.forEach((c, i) => lines(past, { name: c, caption: c, top: 20, height: i === cols.length - 1 ? 140 : 112, axis: i === cols.length - 1, zero: true,
+    labels: labels.slice(0, end), lines: [{ name: c, values: w.columns[c].slice(0, end), colour: "ink2" }] }));
+  past.append(el("p", { text: `Up to ${labels[w.at]}, the last period it was trained on. That is where '${w.event}' happens in one copy of the data and not in the other.` }));
+  const fc = $("forecast"); fc.replaceChildren();
+  $("fc-title").textContent = `Forecast of ${a.series}, with and without '${w.event}'`;
+  legend("legend3", [["line", "one", "Model, with"], ["line", "two", "Model, without"], ["dash", "one", "Truth, with"], ["dash", "two", "Truth, without"]]);
+  lines(fc, { name: "Forecast with and without the event", height: 280, zero: true, labels: a.forecast_A.map((_, i) => labels[end + i] ?? String(i + 1)),
+    lines: [{ name: "truth, with", values: a.truth_A.slice(0, a.forecast_A.length), colour: "one", dash: true }, { name: "truth, without", values: a.truth_B.slice(0, a.forecast_A.length), colour: "two", dash: true },
+      { name: "model, with", values: a.forecast_A, colour: "one", dots: true }, { name: "model, without", values: a.forecast_B, colour: "two", dots: true }] });
+}
+
+function draw() { hide(); overview(); months(); one(); }
+
+document.title = $("title").textContent = D.title;
+const models = uniq(D.answers.map(a => a.model)), sets = uniq(D.answers.map(a => a.dataset));
+$("about").textContent = `${sets.length} ${sets.length === 1 ? "dataset" : "datasets"}, asked of ${models.join(", ")}.`;
+legend("legend1", [["dot", "one", "Model, one dataset"], ["tick", "ink", "Truth"]]);
+for (const f of FILTERS) {
+  const options = uniq(D.answers.map(a => a[f]));
+  if (options.length < 2) continue;
+  const s = el("select", {}, ...options.map(v => el("option", { value: v, text: v })));
+  s.addEventListener("change", () => { at[f] = s.value; group(); draw(); });
+  $("controls").append(el("label", {}, `${f} `, s));
+}
+const step = d => { const i = row.answers.indexOf(answer), n = row.answers.length; answer = row.answers[(i + d + n) % n]; draw(); };
+$("prev").addEventListener("click", () => step(-1)); $("next").addEventListener("click", () => step(1));
+$("pick").addEventListener("change", e => { answer = row.answers[+e.target.value]; draw(); });
+let wait; addEventListener("resize", () => { clearTimeout(wait); wait = setTimeout(draw, 120); });
+group(); draw();
+</script>
+</body>
+</html>
