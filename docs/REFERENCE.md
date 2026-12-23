@@ -516,9 +516,14 @@ uv run tools/chap_probe.py data/ --models models.yaml --par 8
 ```
 
 It writes `probe_results.csv` (one row per horizon) and `probe_summary.csv`
-with `capture`: 100 · log(forecast A / forecast B) / log(truth A / truth B),
-at the horizon where the truth moves most. 100 is the whole planted effect, 0
-is no reaction. See the script's docstring for `models.yaml`.
+with `capture`: how much of the planted effect the model forecast, over the
+whole window. 100 is all of it, 0 is no reaction. With one affected month it is
+100 · log(forecast A / forecast B) / log(truth A / truth B).
+
+`reported` and `truth` are read at the horizon where the truth moves most. A
+control, where nothing was planted, is read at the horizon the sweep's planted
+runs use, so a false effect shows up there. If the sweep has none, pass
+`--score-at` with the horizon to read. See the script's docstring for `models.yaml`.
 
 ## Output
 

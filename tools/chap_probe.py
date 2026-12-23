@@ -25,11 +25,17 @@ models.yaml:
 
 Writes data/probe_results.csv, one row per dataset, probe, model, location and
 horizon, and data/probe_summary.csv, one row per dataset, probe, model and
-location, scored at the horizon where the truth moves most:
+location:
 
+    horizon   the month `reported` and `truth` are read at: where the truth
+              moves most. A control has no such month (its truth is flat), so
+              it is read where the same probe's planted runs in the sweep are.
+              With none to borrow from, pass --score-at.
     reported  forecast A / forecast B: the effect the model forecasts
     truth     expected A / expected B: the effect the scenario planted
-    capture   100 * log(reported) / log(truth): 100 is all of it, 0 none
+    capture   how much of the planted effect the model forecast, over the
+              whole window: 100 is all of it, 0 none. With one affected month
+              it is 100 * log(reported) / log(truth).
 
 Each answer is cached under probes/<name>/results/, so an interrupted run
 picks up where it stopped.
@@ -49,7 +55,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 import yaml
 
 
@@ -59,6 +64,8 @@ def forecast(model: dict, csv: Path, drop: int, horizon: int, work: Path) -> dic
     The CSV ends with the probe's forecast window; ``drop`` trailing rows per
     location are cut when the model forecasts fewer periods than the probe asks.
     """
+    import xarray as xr  # only needed to read CHAP's answer, not to score it
+
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
     df = pd.read_csv(csv)
@@ -160,23 +167,46 @@ def collect(data: Path, names: list[str]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def summarise(long: pd.DataFrame) -> pd.DataFrame:
-    """Score each answer at the horizon where the planted effect is largest."""
+def summarise(long: pd.DataFrame, score_at: int | None = None) -> pd.DataFrame:
+    """Score each answer over the window, and read it at one horizon.
+
+    A flat truth has no horizon of its own. Reading it at horizon 1 hid false
+    effects, since a model puts them at the lag it learned; so a control
+    borrows the horizon of the planted runs of the same probe and series.
+
+    Args:
+        long: One row per horizon, from ``collect``.
+        score_at: Read every answer at this horizon instead.
+    """
     long = long.assign(
         log_reported=np.log(np.maximum(long.forecast_A, .5) / np.maximum(long.forecast_B, .5)),
         log_truth=np.log(long.truth_A / long.truth_B))
     keys = [c for c in long.columns if c not in
             ("horizon", "forecast_A", "forecast_B", "truth_A", "truth_B", "log_reported", "log_truth")]
+    groups = [(dict(zip(keys, key)), g.set_index("horizon"))
+              for key, g in long.groupby(keys, dropna=False, sort=False)]
+    # Where each planted answer's truth moves most, and per probe the most
+    # common such horizon.
+    peaks, usual = [], {}
+    for row, g in groups:
+        size = g.log_truth.abs()
+        peak = int(size.idxmax()) if size.max() > 0.01 else None
+        peaks.append(peak)
+        if peak is not None:
+            usual.setdefault((row["probe"], row["series"]), []).append(peak)
     out = []
-    for key, g in long.groupby(keys, dropna=False, sort=False):
-        at = g.log_truth.abs().idxmax()
-        lt, lr = g.log_truth[at], g.log_reported[at]
-        out.append({**dict(zip(keys, key)), "horizon": g.horizon[at],
-                    "reported": math.exp(lr), "truth": math.exp(lt),
-                    # Undefined where nothing was planted: a model that reacts
-                    # anyway shows in `largest_reported` instead.
-                    "capture": 100 * lr / lt if abs(lt) > 0.01 else np.nan,
-                    "largest_reported": math.exp(g.log_reported[g.log_reported.abs().idxmax()])})
+    for (row, g), peak in zip(groups, peaks):
+        borrowed = usual.get((row["probe"], row["series"]))
+        at = score_at or peak or (max(sorted(set(borrowed)), key=borrowed.count) if borrowed else None)
+        seen = at in g.index   # False too for a model that forecasts fewer months
+        lt, lr = g.log_truth, g.log_reported
+        out.append({**row, "horizon": at if seen else np.nan,
+                    "reported": math.exp(lr[at]) if seen else np.nan,
+                    "truth": math.exp(lt[at]) if seen else np.nan,
+                    # Undefined where nothing was planted: `reported` says
+                    # whether the model reacted anyway.
+                    "capture": 100 * (lr * lt).sum() / (lt ** 2).sum() if peak else np.nan,
+                    "largest_reported": math.exp(lr[lr.abs().idxmax()])})
     return pd.DataFrame(out)
 
 
@@ -186,6 +216,8 @@ def main() -> int:
     parser.add_argument("--models", type=Path, required=True, help="models.yaml")
     parser.add_argument("--only", help="comma-separated model names from models.yaml")
     parser.add_argument("--par", type=int, default=4, help="model runs at once")
+    parser.add_argument("--score-at", type=int, metavar="H",
+                        help="read every answer at this horizon (default: where the truth moves most)")
     args = parser.parse_args()
 
     models = yaml.safe_load(args.models.read_text())
@@ -202,7 +234,11 @@ def main() -> int:
 
     long = collect(args.data, names)
     long.to_csv(args.data / "probe_results.csv", index=False)
-    summarise(long).to_csv(args.data / "probe_summary.csv", index=False)
+    summary = summarise(long, args.score_at)
+    summary.to_csv(args.data / "probe_summary.csv", index=False)
+    if summary.horizon.isna().any():
+        print(f"warning: {summary.horizon.isna().sum()} answers have no 'reported': nothing was planted "
+              "there, or the model forecasts too few months. Pass --score-at with the month to read.")
     print(f"wrote {args.data / 'probe_results.csv'} and probe_summary.csv; {failed} failed")
     return 1 if failed else 0
 
