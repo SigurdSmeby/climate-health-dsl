@@ -1,4 +1,4 @@
-# Testing a CHAP model
+# Test a model
 
 Find out whether a forecasting model learned a relationship you planted: copy a
 test, run it, read a table. The first test runs for a few minutes.
@@ -299,7 +299,7 @@ The same model does much worse. The control reaches 1.37x, and the answers to a
 to find out *what* a model can learn, and a test like this to see how much of
 that is left on data like yours.
 
-To use your own CSV, see [`from_csv`](REFERENCE.md#from_csv--real-data) in the reference.
+To use your own CSV, see [`from_csv`](ALL_FIELDS_AND_COMMANDS.md#from_csv--real-data).
 
 ## Common problems
 
@@ -315,6 +315,6 @@ To use your own CSV, see [`from_csv`](REFERENCE.md#from_csv--real-data) in the r
 
 ## See also
 
-- **[Reference](REFERENCE.md)**: every field, including [`events`](REFERENCE.md#events)
-  and [sweeps](REFERENCE.md#sweeps-one-scenario-many-datasets).
-- **[Concepts](CONCEPTS.md)**: how the case counts are built.
+- **[All fields and commands](ALL_FIELDS_AND_COMMANDS.md)**: every field, including [`events`](ALL_FIELDS_AND_COMMANDS.md#events)
+  and [sweeps](ALL_FIELDS_AND_COMMANDS.md#sweeps-one-scenario-many-datasets).
+- **[How it works](HOW_IT_WORKS.md)**: how the case counts are built.

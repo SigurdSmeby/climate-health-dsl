@@ -1,7 +1,7 @@
-# Reference
+# All fields and commands
 
-Every field, generator, transform and emitter. For looking things up — see the
-[tutorial](TUTORIAL.md) to learn the tool, and [concepts](CONCEPTS.md) for why
+Every field, generator, transform and emitter. For looking things up — see
+[Make a dataset](2_MAKE_A_DATASET.md) to learn the tool, and [How it works](HOW_IT_WORKS.md) for why
 it works this way.
 
 **Jump to:** [scenario](#scenario) · [`split`](#split) · [`events`](#events) ·
@@ -299,7 +299,7 @@ one, the series is written as floats.
 |---|---|
 | `counts` | Population-relative incidence: sigmoid, scale by the location's population, draw whole counts. Fields under [`counts`](#counts). |
 
-A new output type is one self-registering file — see the [how-to](HOW_TO.md).
+A new output type is one self-registering file — see [Add your own code](ADD_YOUR_OWN_CODE.md).
 `dsl list` shows what is registered.
 
 ## CLI
@@ -521,7 +521,7 @@ also warns when the event reaches the cases only after the `horizon`, since
 such a probe looks exactly like a control.
 
 `dsl test` runs CHAP models on every probe in a run or sweep and scores the
-answers. [Testing a CHAP model](TESTING_A_MODEL.md) walks through one:
+answers. [Test a model](1_TEST_A_MODEL.md) walks through one:
 
 ```bash
 dsl test scenario.yaml --models models.yaml --par 8
@@ -548,7 +548,7 @@ whole window. 100 is all of it, 0 is no reaction. With one affected month it is
 `reported` and `truth` are read at the horizon where the truth moves most. A
 control, where nothing was planted, is read at the horizon used by the planted
 runs with the most similar settings, so a false effect shows up there. If the sweep has none, pass
-`--score-at` with the horizon to read. [Test your own model](TESTING_A_MODEL.md#test-your-own-model)
+`--score-at` with the horizon to read. [Test your own model](1_TEST_A_MODEL.md#test-your-own-model)
 explains `models.yaml`.
 
 **Saved answers.** Each answer is kept in `probes/<name>/results/<model>.json`,
@@ -597,6 +597,6 @@ still completes. Synthetic output always satisfies them — findings arise from
 
 ## See also
 
-- **[Tutorial](TUTORIAL.md)** — learn the tool by editing one scenario.
-- **[Concepts](CONCEPTS.md)** — why the DAG, events and folds work this way.
-- **[How-to](HOW_TO.md)** — add a generator, transform or emitter.
+- **[Make a dataset](2_MAKE_A_DATASET.md)** — learn the tool by editing one scenario.
+- **[How it works](HOW_IT_WORKS.md)** — why the DAG, events and folds work this way.
+- **[Add your own code](ADD_YOUR_OWN_CODE.md)** — add a generator, transform or emitter.

@@ -1,8 +1,8 @@
-# Concepts
+# How it works
 
 Why the tool works the way it does. Understanding-oriented: not a field lookup
-(that's the [reference](REFERENCE.md)) and not a walkthrough (the
-[tutorial](TUTORIAL.md)).
+(that's [All fields and commands](ALL_FIELDS_AND_COMMANDS.md)) and not a walkthrough
+(that is [Make a dataset](2_MAKE_A_DATASET.md)).
 
 Four ideas, in the order they bite.
 
@@ -221,6 +221,6 @@ the textbook k-fold and reviewers ask for it; the run warns when you choose it.
 
 ## See also
 
-- **[Reference](REFERENCE.md)** — the exact fields these ideas map to.
-- **[Tutorial](TUTORIAL.md)** — see the lag and the warm-up live.
-- **[How-to](HOW_TO.md)** — add a generator, transform or emitter.
+- **[All fields and commands](ALL_FIELDS_AND_COMMANDS.md)** — the exact fields these ideas map to.
+- **[Make a dataset](2_MAKE_A_DATASET.md)** — see the lag and the warm-up live.
+- **[Add your own code](ADD_YOUR_OWN_CODE.md)** — add a generator, transform or emitter.

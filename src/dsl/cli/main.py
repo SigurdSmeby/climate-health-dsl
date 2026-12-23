@@ -80,7 +80,7 @@ def _list_blocks() -> int:
         print("presets (a whole scenario to start from, written as preset:):")
         for name in presets:
             print(f"  {name}")
-    print("\nParams for each: see docs/REFERENCE.md.")
+    print("\nParams for each: see docs/ALL_FIELDS_AND_COMMANDS.md.")
     return 0
 
 

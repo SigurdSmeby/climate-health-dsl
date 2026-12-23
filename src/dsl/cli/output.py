@@ -24,8 +24,8 @@ STARTER_TEMPLATE = """\
 #   dsl run scenario.yaml --plot --watch     (re-runs on every save)
 #
 # The comments explain each field as you read. For the full list of fields,
-# generators and transforms see docs/REFERENCE.md; for WHY the disease signal
-# is built the way it is, docs/CONCEPTS.md.
+# generators and transforms see docs/ALL_FIELDS_AND_COMMANDS.md; for WHY
+# the disease signal is built the way it is, docs/HOW_IT_WORKS.md.
 
 period: monthly       # daily | weekly | monthly | yearly
 n_total: 60           # how many periods to generate (here: 5 years)
@@ -41,7 +41,7 @@ locations:
 # Divide the data for evaluation. `expanding` trains each fold only on the
 # periods BEFORE its test block, which is what judging a forecaster requires.
 # Writes folds/fold_N/{train,test}.csv plus a report of what each fold holds.
-# (`kind: location` holds whole places out instead — see REFERENCE.)
+# (`kind: location` holds whole places out instead — see ALL_FIELDS_AND_COMMANDS.)
 split:
   kind: time
   k: 5
@@ -49,7 +49,7 @@ split:
 # A shock that strikes SEVERAL series in the same period — the one thing a
 # generator cannot do. `per_fold: 1` puts one in every fold's test half; a
 # list like [1, 1, 2, 1, 1] gives fold 2 two (one value per fold, k=5 here).
-# Uncomment this AND the two `events:` lines below. See REFERENCE for `at:`,
+# Uncomment this AND the two `events:` lines below. See ALL_FIELDS_AND_COMMANDS for `at:`,
 # `rate:` and varying the strength.
 #events: { storm: { per_fold: 1 } }
 
@@ -77,11 +77,11 @@ series:
 #    events: { storm: { add: -6.0 } }         # six degrees cooler, same storm
 
   # `counts:` turns this series' values into whole case counts, drawn against
-  # the location's population. Empty uses the defaults (REFERENCE lists them).
+  # the location's population. Empty uses the defaults (ALL_FIELDS_AND_COMMANDS lists them).
   - name: disease_cases
     counts:
       # Empty would work too — these are the defaults, shown so you can tune
-      # them. REFERENCE lists the rest.
+      # them. ALL_FIELDS_AND_COMMANDS lists the rest.
       median_rate: 0.1                  # where a typical period sits
       max_rate: 0.3                     # ceiling, as a fraction of population
 #      distribution: negative_binomial # spikier than the default poisson
@@ -96,7 +96,7 @@ series:
         # Reshape a driver before it is weighted in — this one passes only
         # the rain above 20 mm, so light months stop contributing at all.
         # The threshold has to sit inside the driver's own range to bite.
-        # REFERENCE lists every transform.
+        # ALL_FIELDS_AND_COMMANDS lists every transform.
 #        transforms: [{ name: threshold, params: { mode: hinge, threshold: 20 } }]
       - series: mean_temperature
         lag: 1

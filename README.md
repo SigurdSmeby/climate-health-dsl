@@ -36,7 +36,7 @@ uv run dsl test effect.yaml --models examples/models.yaml
    3.0 linear   3.00x      2.81x  2.48x   3.29x 10 of 10
 ```
 
-Start with **[Testing a CHAP model](docs/TESTING_A_MODEL.md)**, which also says how
+Start with **[Test a model](docs/1_TEST_A_MODEL.md)**, which also says how
 to install CHAP and get a model.
 
 **Make a dataset.** *I need data where I know the answer.* Write what drives what,
@@ -47,15 +47,15 @@ uv run dsl new my_scenario.yaml                 # a commented starter to edit
 uv run dsl run my_scenario.yaml --plot          # generate a dataset + a plot
 ```
 
-Start with the **[Tutorial](docs/TUTORIAL.md)**.
+Start with **[Make a dataset](docs/2_MAKE_A_DATASET.md)**.
 
 | | New here | Been here before |
 |---|---|---|
-| **Test a model** | [Steps 1 to 5](docs/TESTING_A_MODEL.md#1-get-chap-and-a-small-model), from a template | [Your own model](docs/TESTING_A_MODEL.md#test-your-own-model), [your own question](docs/TESTING_A_MODEL.md#ask-your-own-question), [real climate](docs/TESTING_A_MODEL.md#use-real-climate) |
-| **Make a dataset** | [Steps 1 to 8](docs/TUTORIAL.md#1-write-a-scenario), from a starter file | [Many at once](docs/TUTORIAL.md#11-go-further), [CHAP evaluation](docs/TUTORIAL.md#12-evaluate-a-model-with-chap), [your own building block](docs/HOW_TO.md) |
+| **Test a model** | [Steps 1 to 5](docs/1_TEST_A_MODEL.md#1-get-chap-and-a-small-model), from a template | [Your own model](docs/1_TEST_A_MODEL.md#test-your-own-model), [your own question](docs/1_TEST_A_MODEL.md#ask-your-own-question), [real climate](docs/1_TEST_A_MODEL.md#use-real-climate) |
+| **Make a dataset** | [Steps 1 to 8](docs/2_MAKE_A_DATASET.md#1-write-a-scenario), from a starter file | [Many at once](docs/2_MAKE_A_DATASET.md#11-go-further), [CHAP evaluation](docs/2_MAKE_A_DATASET.md#12-evaluate-a-model-with-chap), [your own building block](docs/ADD_YOUR_OWN_CODE.md) |
 
-Every field is in the **[Reference](docs/REFERENCE.md)**. How the case counts are
-built, and why, is in **[Concepts](docs/CONCEPTS.md)**.
+Every field is in **[All fields and commands](docs/ALL_FIELDS_AND_COMMANDS.md)**. How the case counts are
+built, and why, is in **[How it works](docs/HOW_IT_WORKS.md)**.
 
 ## The commands
 

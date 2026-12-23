@@ -330,7 +330,7 @@ def test_the_tutorial_shows_the_starter_s_own_transforms_line():
         if lines[i].lstrip("# ").startswith("transforms:")
     )
     repo = pathlib.Path(__file__).resolve().parent.parent
-    tutorial = (repo / "docs" / "TUTORIAL.md").read_text()
+    tutorial = (repo / "docs" / "2_MAKE_A_DATASET.md").read_text()
     # Inside the step that tells the reader to enable it, not merely
     # somewhere in the document.
     step = tutorial.split("## 10.")[1].split("## 11.")[0]
