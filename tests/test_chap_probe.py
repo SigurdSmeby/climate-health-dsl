@@ -169,3 +169,9 @@ def test_reads_the_forecast_from_old_and_new_chap(layout):
     forecast = xr.DataArray(values, dims=("location", first, "horizon_distance", "sample"),
                             coords={"location": ["a"]})
     assert chap_probe.medians(forecast, 2) == {"a": [5.0, 7.0]}
+
+
+def test_a_page_the_user_wrote_is_not_overwritten(folder, tmp_path):
+    (tmp_path / "data/results.html").write_text("mine")
+    with pytest.raises(SystemExit, match="not written by this tool"):
+        folder()

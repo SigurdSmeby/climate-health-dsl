@@ -490,10 +490,15 @@ class ScenarioConfig(BaseModel):
         """Check each probe names a declared event and fits in the series.
 
         Errors Caught (raised to caller):
-            ValueError: If a probe's event is undeclared or its window runs
-                past the end.
+            ValueError: If a probe's event is undeclared, its window runs
+                past the end, or its name cannot be a folder's.
         """
         for name, probe in self.probes.items():
+            if not is_file_name(name):
+                raise ValueError(
+                    f"probe '{name}' gets a folder of its own, so its name "
+                    f"must not be empty, start with a dot, or hold / or \\."
+                )
             if probe.event not in self.events:
                 raise ValueError(
                     f"probe '{name}' takes away event '{probe.event}', which "
@@ -989,6 +994,11 @@ class ScenarioConfig(BaseModel):
 
 
 # Helper functions after the classes.
+def is_file_name(name: str) -> bool:
+    """Can ``name`` name one file or folder, and not lead somewhere else?"""
+    return bool(name.strip()) and not name.startswith(".") and not set("/\\") & set(name)
+
+
 def _transform_lag(transforms: "list[TransformSpec]") -> int:
     """Sum the extra warm-up periods a dependency's transforms add.
 

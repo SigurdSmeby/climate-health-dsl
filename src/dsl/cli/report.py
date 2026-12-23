@@ -16,6 +16,15 @@ _NOT_SWEPT = {"dataset", "seed", "probe", "model", "series", "location", "horizo
               "reported", "truth", "capture", "largest_reported"}
 
 
+# Only a page this tool wrote has its data in a block like this.
+_OUR_MARK = '<script type="application/json" id="data">{"title":'
+
+
+def is_our_page(path: Path) -> bool:
+    """Did ``dsl test`` write this ``results.html``, or is it the user's own?"""
+    return path.is_file() and _OUR_MARK in path.read_text(encoding="utf-8", errors="replace")
+
+
 def _short(value: float) -> float | None:
     """Five digits are plenty to draw; NaN has no place in JSON."""
     return None if pd.isna(value) or math.isinf(value) else float(f"{value:.5g}")

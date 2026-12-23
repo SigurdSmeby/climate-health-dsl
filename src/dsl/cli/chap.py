@@ -55,7 +55,7 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from dsl.cli.report import write_results_page
+from dsl.cli.report import REPORT_NAME, is_our_page, write_results_page
 
 
 def model_path(model: dict) -> str:
@@ -368,6 +368,10 @@ def ask(data: Path, models: dict, names: list[str], par: int, score_at: int | No
     probes = sorted({p.parent for p in data.glob("**/probes/*/probe.json")})
     if not probes:
         sys.exit(f"error: no probes under {data}; add a `probes:` block to the scenario")
+
+    page = data / REPORT_NAME
+    if page.exists() and not is_our_page(page):
+        sys.exit(f"error: {page} was not written by this tool, and the results page goes there; move it first")
 
     unchecked = 0
     for name, model in models.items():

@@ -15,7 +15,7 @@ from pydantic import ValidationError
 
 from dsl import __version__
 from dsl.cli.output import _PLOT_FORMATS, _numbered_dir_suffix, _run_name
-from dsl.cli.report import REPORT_NAME
+from dsl.cli.report import REPORT_NAME, is_our_page
 from dsl.cli.scenario import (
     _friendly_error,
     _load_and_parse,
@@ -29,11 +29,21 @@ from dsl.core.pipeline.dataset_rules import check_dataset
 from dsl.core.pipeline.engine import run as run_engine
 from dsl.core.pipeline.folds import evaluation_boundary, write_report
 from dsl.core.pipeline.metadata import write_metadata
-from dsl.core.pipeline.output import FULL_FILENAME, write_output
+from dsl.core.pipeline.output import (
+    FOLDS_DIRNAME,
+    FULL_FILENAME,
+    is_our_folds,
+    write_output,
+)
 from dsl.core.pipeline.plot import plot_dataset
 from dsl.core.pipeline.probe import (
+    PROBES_DIRNAME,
+    build_probes,
     carry_answers,
+    drop_unplaced_probes,
+    is_our_probes,
     lost_answers,
+    place_probes,
     write_probes,
 )
 
@@ -131,6 +141,11 @@ def _run_once(
             if lost:
                 raise ValueError(_would_lose(lost, out_dir))
 
+        # Built before anything is replaced: a probe that cannot be built
+        # must not leave new data beside the last run's probes.
+        for warning in build_probes(config, df, out_dir):
+            warn(warning)
+
         # Where to SAY the files went: a multi-run set writes into a
         # staging folder and swaps it in, so naming the real path would
         # point the reader at one that is gone by the time they read it.
@@ -150,16 +165,13 @@ def _run_once(
         # own, and a folder holding a CSV with no metadata.json is a
         # dataset that cannot say what made it or reproduce itself.
         write_metadata(config, out_dir)
+        place_probes(config, out_dir)
         # What each fold actually contains, so a fold that cannot measure
         # what the scenario planted is visible rather than silently scored
         # well. This re-runs the generators to read what they planted, so it
         # can hit the same input errors generation can — and under --watch an
         # escaping exception would kill the watch loop.
         write_report(config, df, out_dir)
-        # A/B datasets for each probe, after the main data so a probe that
-        # cannot be built still leaves a complete dataset behind.
-        for warning in write_probes(config, df, out_dir):
-            warn(warning)
         _drop_scores(out_dir)
         # An index left by a sweep does not list this run.
         if (out_dir / _SWEEP_INDEX_NAME).is_file():
@@ -204,6 +216,7 @@ def _run_once(
         # types meant each new one — OSError from a full disk, a pandas
         # error from a malformed CSV, an IndexError from a generator —
         # ended a watch session with a traceback until someone hit it.
+        drop_unplaced_probes(out_dir)
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 0
@@ -227,9 +240,21 @@ def _at_ceiling(config: ScenarioConfig) -> list[str]:
 _SCORE_NAMES = frozenset({"probe_results.csv", "probe_summary.csv", REPORT_NAME})
 
 
+def _is_ours(path: Path) -> bool:
+    """Is this output of the tool, and not a user's file with the same name?"""
+    if path.name == PROBES_DIRNAME:
+        return is_our_probes(path)
+    if path.name == FOLDS_DIRNAME:
+        return path.is_dir() and is_our_folds(path)
+    if path.name == REPORT_NAME:
+        return is_our_page(path)
+    return True
+
+
 def _drop_scores(out_dir: Path) -> None:
     """Remove scores that describe the data that was here before."""
-    old = [out_dir / name for name in _SCORE_NAMES if (out_dir / name).exists()]
+    old = [out_dir / name for name in _SCORE_NAMES
+           if (out_dir / name).exists() and _is_ours(out_dir / name)]
     for path in old:
         path.unlink()
     if old:
@@ -344,7 +369,7 @@ def _foreign_entries(out_dir: Path, keep: set[str]) -> list[str]:
         entry.name
         for entry in out_dir.iterdir()
         if not (entry.name in keep and entry.is_dir())
-        and entry.name not in _RUN_OUTPUT_NAMES
+        and not (entry.name in _RUN_OUTPUT_NAMES and _is_ours(entry))
         and entry.name != _SWEEP_INDEX_NAME
         and entry.name != _STAGING_NAME
         and not (is_sweep_folder and (entry / "metadata.json").is_file())
