@@ -7,14 +7,8 @@ import pandas as pd
 import pytest
 import yaml
 
-from dsl._run import (
-    _changed,
-    _inject_reload,
-    _prompt_continue,
-    _run_once,
-    _scenario_runs,
-    _serve,
-)
+from dsl._run import _prompt_continue, _run_once, _scenario_runs
+from dsl._watch import _changed, _inject_reload, _serve
 from dsl.cli import main
 from tests.conftest import scenario_dict as base_scenario
 from tests.conftest import write_csv
@@ -752,7 +746,7 @@ def test_the_reload_script_goes_after_the_last_body(tmp_path):
     """plotly's own output can embed a </body> earlier in the document, and
     a script spliced in before the real end may not run. rfind returns -1
     when there is none, which would splice it before the final character."""
-    from dsl._run import _inject_reload
+    from dsl._watch import _inject_reload
 
     page = tmp_path / "plot.html"
     page.write_text("<html><body>a</body><div>x</div><body>b</body></html>")
@@ -783,7 +777,7 @@ def test_the_watch_loop_does_not_re_run_without_a_save(tmp_path):
     """The loop seeded last_mtime with float st_mtime while _changed
     compares nanoseconds, so the two never matched and --watch re-ran once
     at startup with nothing changed."""
-    from dsl._run import _changed
+    from dsl._watch import _changed
 
     path = write_scenario(tmp_path, base_scenario())
     # Seeded exactly as _watch_loop seeds it.
@@ -845,17 +839,17 @@ def test_the_first_mtime_read_tolerates_a_missing_file(tmp_path):
     moment. _changed already tolerates that, but the watch loop's opening
     stat sat outside its handlers and would traceback. Checked through the
     same helper the loop uses, since _watch_loop itself never returns."""
-    import dsl._run as run_module
+    import dsl._watch as watch_module
 
-    source = inspect.getsource(run_module._watch_loop)
+    source = inspect.getsource(watch_module._watch_loop)
     assert "except FileNotFoundError" in source, "the opening stat is unguarded"
 
     # And the behaviour it falls back to: a sentinel that reads as changed,
     # so the first save is never missed.
-    assert run_module._changed(str(tmp_path / "gone.yaml"), 0) == (False, 0)
+    assert watch_module._changed(str(tmp_path / "gone.yaml"), 0) == (False, 0)
     real = tmp_path / "s.yaml"
     real.write_text("a")
-    assert run_module._changed(str(real), 0)[0] is True
+    assert watch_module._changed(str(real), 0)[0] is True
 
 
 def test_a_users_own_plot_files_are_not_deleted(tmp_path, monkeypatch):
