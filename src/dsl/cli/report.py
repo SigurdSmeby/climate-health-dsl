@@ -9,11 +9,22 @@ from pathlib import Path
 
 import pandas as pd
 
+from dsl.generators.from_csv import AS_TEXT
+
 REPORT_NAME = "results.html"
 
 # Columns of probe_summary.csv that are not something the scenario swept.
 _NOT_SWEPT = {"dataset", "seed", "probe", "model", "series", "location", "horizon",
               "reported", "truth", "capture", "largest_reported"}
+
+
+# Only a page this tool wrote has its data in a block like this.
+_OUR_MARK = '<script type="application/json" id="data">{"title":'
+
+
+def is_our_page(path: Path) -> bool:
+    """Did ``dsl test`` write this ``results.html``, or is it the user's own?"""
+    return path.is_file() and _OUR_MARK in path.read_text(encoding="utf-8", errors="replace")
 
 
 def _short(value: float) -> float | None:
@@ -38,7 +49,7 @@ def _worlds(data: Path, asked: pd.DataFrame) -> tuple[dict, list]:
     for dataset, probe in asked[["dataset", "probe"]].drop_duplicates().itertuples(index=False):
         folder = data / dataset / "probes" / probe
         spec = json.loads((folder / "probe.json").read_text())
-        for location, rows in pd.read_csv(folder / "A/data.csv").groupby("location"):
+        for location, rows in pd.read_csv(folder / "A/data.csv", converters=AS_TEXT).groupby("location"):
             labels = rows.time_period.astype(str).tolist()
             if labels not in periods:
                 periods.append(labels)

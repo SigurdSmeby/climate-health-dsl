@@ -28,7 +28,7 @@ from typing import Literal
 import numpy as np
 from pydantic import BaseModel, Field, model_validator
 
-from dsl.core.config.events import _STRICT, EventEffectSpec, EventSpec
+from dsl.core.config.events import _STRICT, EventEffectSpec, EventSpec, RangeSpec
 from dsl.core.pipeline.periods import format_period, parse_period
 
 
@@ -354,7 +354,10 @@ class SeriesSpec(BaseModel):
                 f"needs a 'counts:' series. Use 'add' or 'multiplier' here."
             )
         add = _logit_step(effect.ratio, self.counts, where)
-        if effect.add is not None and not np.isclose(effect.add, add):
+        # A {min, max} is never the add that a ratio means.
+        if effect.add is not None and (
+            isinstance(effect.add, RangeSpec) or not np.isclose(effect.add, add)
+        ):
             raise ValueError(
                 f"{where}: give 'add' or 'ratio', not both (ratio means add {add:.6g})."
             )
@@ -480,6 +483,7 @@ class ScenarioConfig(BaseModel):
         self._check_series_names(defined)
         self._check_dependencies(defined)
         self._check_acyclic()
+        self._check_warmup()
         self._check_events()
         self._check_split()
         self._resolve_per_fold_events()
@@ -490,10 +494,15 @@ class ScenarioConfig(BaseModel):
         """Check each probe names a declared event and fits in the series.
 
         Errors Caught (raised to caller):
-            ValueError: If a probe's event is undeclared or its window runs
-                past the end.
+            ValueError: If a probe's event is undeclared, its window runs
+                past the end, or its name cannot be a folder's.
         """
         for name, probe in self.probes.items():
+            if not is_file_name(name):
+                raise ValueError(
+                    f"probe '{name}' gets a folder of its own, so its name "
+                    f"must not be empty, start with a dot, or hold / or \\."
+                )
             if probe.event not in self.events:
                 raise ValueError(
                     f"probe '{name}' takes away event '{probe.event}', which "
@@ -649,6 +658,39 @@ class ScenarioConfig(BaseModel):
                         f"{dep.lag} plus lag added by its transforms), but "
                         f"n_total is {self.n_total}; every value would be NaN."
                     )
+
+    def warmup(self) -> dict[str, int]:
+        """How many opening periods of each series are blank.
+
+        Lags add up along a chain: rain -> dam (3) -> disease (2) leaves the
+        first 5 periods of disease without a value.
+        """
+        by_name = {spec.name: spec for spec in self.series}
+        blank: dict[str, int] = {}
+        for name in self.series_order():
+            blank[name] = max(
+                (
+                    blank[dep.series] + dep.lag + _transform_lag(dep.transforms)
+                    for dep in by_name[name].depends_on
+                    if dep.weight != 0
+                ),
+                default=0,
+            )
+        return blank
+
+    def _check_warmup(self) -> None:
+        """Check that lags along a chain leave every series some values.
+
+        Errors Caught (raised to caller):
+            ValueError: If a series would be blank in every period.
+        """
+        for name, blank in self.warmup().items():
+            if blank >= self.n_total:
+                raise ValueError(
+                    f"series '{name}' has no values: the lags on the way to "
+                    f"it add up to {blank} periods, and n_total is "
+                    f"{self.n_total}. Use shorter lags or a larger n_total."
+                )
 
     def _resolve_per_fold_events(self) -> None:
         """Turn each ``per_fold`` event into the periods it fires at.
@@ -989,6 +1031,11 @@ class ScenarioConfig(BaseModel):
 
 
 # Helper functions after the classes.
+def is_file_name(name: str) -> bool:
+    """Can ``name`` name one file or folder, and not lead somewhere else?"""
+    return bool(name.strip()) and not name.startswith(".") and not set("/\\") & set(name)
+
+
 def _transform_lag(transforms: "list[TransformSpec]") -> int:
     """Sum the extra warm-up periods a dependency's transforms add.
 

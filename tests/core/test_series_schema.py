@@ -835,3 +835,16 @@ def test_a_weight_zero_parent_must_still_exist():
                 ]
             )
         )
+
+
+def test_lags_that_add_up_past_the_series_are_refused():
+    def chain(n_total):
+        return make_config_dict(n_total=n_total, series=[
+            series_dict("rain", generate="flat"),
+            series_dict("dam", depends_on=[{"series": "rain", "lag": 13}]),
+            series_dict("disease_cases", counts={}, depends_on=[{"series": "dam", "lag": 13}]),
+        ])
+
+    with pytest.raises(ValidationError, match="add up to 26 periods"):
+        parse_config(chain(26))
+    assert parse_config(chain(27)).warmup()["disease_cases"] == 26

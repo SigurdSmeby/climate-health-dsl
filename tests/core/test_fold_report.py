@@ -716,3 +716,20 @@ def test_two_series_sharing_a_name_keep_the_plain_label():
     # Sharing a label must not let the regional rule swallow the
     # per-location one: fold 0 holds one generated peak AND one event.
     assert fold["summary"]["seasonal_spike"]["test"] == 2
+
+
+def _report(config):
+    return build_report(config, run(config))
+
+
+def test_a_delayed_event_counts_once_not_once_per_place():
+    for delay in (2, {"min": 1, "max": 3}):
+        report = _report(_config(
+            split={"kind": "time", "k": 1}, n_total=40,
+            locations=_locations("a", "b", "c", "d"),
+            events={"storm": {"at": [5, 30]}},
+            series=[series_dict("rain", generate="flat",
+                                events={"storm": {"add": 50, "delay": delay}})]))
+        assert report["total_events"] == 2
+        assert report["folds"][0]["summary"] == {"storm": {"train": 1, "test": 1}}
+        assert report["folds"][0]["test"]["events"]["rain"]["storm"]["count"] == 1

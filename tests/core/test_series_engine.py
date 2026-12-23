@@ -529,3 +529,17 @@ def test_the_same_transform_twice_draws_different_numbers():
         )["cases"].to_numpy()
 
     assert not np.allclose(built(1), built(2), equal_nan=True)
+
+
+def test_two_links_to_one_parent_draw_their_own_noise():
+    def noise(*weights):
+        noisy = {"series": "rain", "transforms": [{"name": "heavy_tail", "params": {"scale": 1.0}}]}
+        return run(parse_config(make_config_dict(series=[
+            series_dict("rain", generate="flat", params={"level": 0, "noise": 0}),
+            series_dict("soil", depends_on=[{**noisy, "weight": w} for w in weights]),
+        ])))["soil"]
+
+    first, second = noise(1, 0), noise(0, 1)
+    assert not np.allclose(first, second)
+    assert np.allclose(noise(1, 1), first + second)
+    assert np.allclose(noise(1), first)   # one link draws what it always did

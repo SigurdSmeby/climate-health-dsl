@@ -19,6 +19,10 @@ import pandas as pd
 from dsl.core.extension.generator_base import VariableGenerator, register_generator
 from dsl.core.pipeline.periods import parse_period, periods_per_year
 
+# How to read a location column: as it is written. pandas turned the code
+# "0301" into the number 301, and "NA" (Namibia) into a missing value.
+AS_TEXT = {"location": str}
+
 # What a period label looks like per resolution, used to catch a scenario
 # whose resolution does not match the source data (e.g. weekly scenario,
 # monthly CSV). Checked on the first label only — cheap and catches the
@@ -296,14 +300,10 @@ class FromCsvGenerator(VariableGenerator):
                     f"set source_location to one of {shown}."
                 )
             return df
-        # Compare as text. pandas reads a column of digits as int64, so a
-        # quoted "1" in the scenario missed an int 1 in the CSV and the
-        # error then listed the very id it had just refused, as
-        # "Available: [np.int64(1)]". YAML cannot say which type it meant,
-        # and a location id is a label rather than a quantity, so text is
-        # the comparison that matches what the author wrote.
+        # Compare as text: YAML cannot say whether 1 is a number or a label,
+        # and a location id is a label rather than a quantity.
         wanted = str(self.source_location)
-        matches = df["location"].astype(str) == wanted
+        matches = df["location"] == wanted
         if not matches.any():
             shown = sorted({str(value) for value in available})
             raise ValueError(
@@ -387,13 +387,12 @@ def _locations_in_cached(path: str, mtime_ns: int, size: int) -> tuple[str, ...]
         no location column or no rows.
     """
     try:
-        col = pd.read_csv(path, usecols=["location"])["location"]
+        col = pd.read_csv(path, usecols=["location"], converters=AS_TEXT)["location"]
     except (ValueError, pd.errors.EmptyDataError):
         return ()  # no location column / empty file
-    # dropna first: NaN != NaN, so blank cells never deduplicate and each
-    # one became its own "location" — enough to push a single-location file
-    # down the multi-location branch and fail with "not in the file".
-    return tuple(dict.fromkeys(col.dropna().tolist()))
+    # Without the blank cells: a blank is not a location, and counting it as
+    # one pushed a single-location file down the multi-location branch.
+    return tuple(dict.fromkeys(name for name in col if name))
 
 
 def _read_csv_cached(path: "str | Path") -> pd.DataFrame:
@@ -436,4 +435,4 @@ def _parse_csv(path: str, mtime_ns: int, size: int) -> pd.DataFrame:
         The parsed frame. Callers must not mutate it — ``_read_csv_cached``
         hands out copies.
     """
-    return pd.read_csv(path)
+    return pd.read_csv(path, converters=AS_TEXT)

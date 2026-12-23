@@ -138,3 +138,58 @@ def test_a_series_stuck_at_its_ceiling_is_warned_about(tmp_path, capsys):
     (tmp_path / "s.yaml").write_text(yaml.safe_dump(raw))
     assert main(["run", str(tmp_path / "s.yaml"), "-o", str(tmp_path / "out")]) == 0
     assert "sits at its ceiling" in capsys.readouterr().err
+
+
+def test_a_run_leaves_the_users_own_files_alone(tmp_path, capsys):
+    """`-o .` in a folder that has its own probes/ and results.html."""
+    raw = _raw()
+    notes, page = tmp_path / "probes/notes.txt", tmp_path / "results.html"
+    notes.parent.mkdir()
+    notes.write_text("mine")
+    page.write_text("mine")
+    scenario = tmp_path / "s.yaml"
+
+    scenario.write_text(yaml.safe_dump(raw))
+    assert main(["run", str(scenario), "-o", str(tmp_path)]) == 1
+    assert "did not write" in capsys.readouterr().err
+    assert not (tmp_path / "simulated_data.csv").exists()
+
+    scenario.write_text(yaml.safe_dump({**raw, "probes": {}}))
+    assert main(["run", str(scenario), "-o", str(tmp_path)]) == 0
+    assert notes.read_text() == page.read_text() == "mine"
+
+
+@pytest.mark.parametrize("theirs", ["probes/notes.txt", "folds/notes.txt", "results.html"])
+def test_a_sweep_refuses_a_folder_with_the_users_own_files(tmp_path, theirs):
+    (tmp_path / "s.yaml").write_text(yaml.safe_dump({**_raw(), "seed": {"sweep": [1, 2]}}))
+    mine = tmp_path / "out" / theirs
+    mine.parent.mkdir(parents=True)
+    mine.write_text("mine")
+    assert main(["run", str(tmp_path / "s.yaml"), "-o", str(tmp_path / "out")]) == 1
+    assert mine.read_text() == "mine"
+
+
+def test_a_probe_that_cannot_be_built_leaves_the_last_run_whole(tmp_path):
+    scenario, out = tmp_path / "s.yaml", tmp_path / "out"
+
+    def go(**probe):
+        raw = _raw(**probe)
+        raw["seed"] = 3 if probe else 2
+        scenario.write_text(yaml.safe_dump(raw))
+        return main(["run", str(scenario), "-o", str(out)])
+
+    def files():
+        return {p: p.read_bytes() for p in out.rglob("*") if p.is_file()}
+
+    assert go() == 0
+    before = files()
+    assert go(probe_event="regn", at=30) == 1
+    assert files() == before
+
+
+@pytest.mark.parametrize("name", ["../../esc", "a/b", "a\\b", "..", " "])
+def test_a_probe_name_cannot_lead_out_of_the_folder(name):
+    raw = _raw()
+    raw["probes"] = {name: raw["probes"]["t"]}
+    with pytest.raises(ValueError, match="folder of its own"):
+        parse_config(raw)

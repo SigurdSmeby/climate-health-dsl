@@ -152,8 +152,8 @@ starts CHAP once for each dataset and model. Copy
 
 | Key | Meaning |
 |---|---|
-| (the block's name) | Yours to choose. It is what the results show. |
-| `path` | The model's folder, with an `MLproject` file in it. |
+| (the block's name) | Yours to choose, without `/`. It is what the results show. |
+| `path` | The model's folder, with an `MLproject` file in it. A relative path starts from the folder `models.yaml` is in. |
 | `config` | Passed on to the model as it is. What it accepts is listed in its `MLproject`, so look there and not here. |
 | `max_horizon` | Set this if the model forecasts fewer periods than the probe asks for. |
 | `noise_columns` | Columns the model requires but your test does not use, filled with noise around a mean: `{ mean_temperature: 25 }`. |

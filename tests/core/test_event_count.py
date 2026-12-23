@@ -277,3 +277,12 @@ def test_a_listed_event_can_leave_exactly_one_placement():
     assert list(np.flatnonzero(fired)) == [0, 5, 10]
     with pytest.raises(ValueError, match="don't fit"):
         _mask(count=3, min_gap=5, between=(0, 10), at=[5])
+
+
+def test_a_ratio_with_an_add_range_is_a_message_not_a_traceback():
+    with pytest.raises(ValueError, match="not both"):
+        parse_config({
+            "period": "monthly", "n_total": 40, "events": {"storm": {"at": [5]}},
+            "locations": {"a": {"population": 1000}},
+            "series": [{"name": "disease_cases", "counts": {}, "events": {
+                "storm": {"ratio": 2, "add": {"min": 1, "max": 2}}}}]})

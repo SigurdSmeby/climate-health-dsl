@@ -137,7 +137,7 @@ def test_a_previous_runs_folds_are_still_cleared(tmp_path):
 
 
 def test_a_file_where_the_folds_directory_goes_is_explained(tmp_path):
-    """A plain file named `folds` reached _is_our_folds' iterdir() and came
+    """A plain file named `folds` reached is_our_folds' iterdir() and came
     back as "[Errno 20] Not a directory", which names the path but not the
     problem and says nothing about what to do. Same family as the test
     above, which already gets this right for a directory."""

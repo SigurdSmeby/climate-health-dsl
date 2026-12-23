@@ -379,17 +379,18 @@ series:
 | a scalar (`n_total: 120`) | replaces the preset's |
 | a mapping (`locations:`) | merged key by key, so one location's population can change alone |
 | a list of **named** entries (`series`, `transforms`) | merged per entry on `name:`; unmentioned entries kept, new names appended |
-| `depends_on` | merged per entry on `series:`, so one lag can change without restating the other parents |
+| `depends_on` | merged per entry on `series:`, so one lag can change without restating the other parents. A parent listed twice: the first changes the preset's, the second is added |
+| an empty list (`depends_on: []`) | empties the preset's |
 | a list with nothing to identify entries by | replaced wholesale — matching by position would make your scenario's meaning depend on the preset's ordering |
-| an explicit `null` (`split: ~`) | replaces the preset's value, which is how you turn a preset's block off |
+| an explicit `null` (`split: ~`, `events: ~`) | removes the preset's block |
 
 ### Rules
 
 - **A preset is an ordinary scenario file.** `dsl run` one directly to see what
   it produces, or copy it as a starting point and use no preset at all.
 - **One level.** A preset cannot itself name a preset.
-- **Nothing is removed.** A preset only supplies and is overridden; a scenario
-  cannot delete a series the preset declares.
+- **Nothing is removed unless you say so,** with `null` or an empty list. A
+  single series the preset declares cannot be deleted.
 - **`preset:` never reaches the output.** It is resolved before validation, so
   a run's `metadata.json` records the scenario it stood for — the dataset
   reproduces from its own folder, with no dependency on the preset file.
@@ -549,6 +550,9 @@ It writes `results.html`, a page to look at the answers in, `probe_results.csv` 
 with `capture`: how much of the planted effect the model forecast, over the
 whole window. 100 is all of it, 0 is no reaction. With one affected month it is
 100 · log(forecast A / forecast B) / log(truth A / truth B).
+
+A CHAP model forecasts `disease_cases`, so with several count series only that
+one is scored. A swept probe `horizon` is called `swept_horizon` in the CSVs.
 
 `reported` and `truth` are read at the horizon where the truth moves most. A
 control, where nothing was planted, is read at the horizon used by the planted

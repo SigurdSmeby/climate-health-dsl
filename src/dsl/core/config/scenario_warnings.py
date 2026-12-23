@@ -7,7 +7,7 @@ add a warning, write a function and list it in ``_CHECKS``.
 from collections.abc import Iterator
 
 from dsl.core.config.events import RangeSpec
-from dsl.core.config.schema import ScenarioConfig, _transform_lag
+from dsl.core.config.schema import ScenarioConfig
 from dsl.core.pipeline.periods import parse_period, periods_per_year
 
 # Seasonal generators that count position from row 0. seasonal_spike is
@@ -128,19 +128,7 @@ def _split_problems(config: ScenarioConfig) -> Iterator[str]:
     """A split that leaks, or a fold with nothing to learn from."""
     # If the largest lag covers the whole training split, every training
     # target is warm-up NaN — nothing to learn from.
-    # Weight 0 is skipped outright when the signal is built, so such a
-    # parent blanks nothing and must not count towards the warm-up —
-    # otherwise a decoy with a long lag warns about folds it cannot
-    # affect.
-    deps = [
-        dep
-        for spec in config.series
-        for dep in spec.depends_on
-        if dep.weight != 0
-    ]
-    max_lag = max(
-        (d.lag + _transform_lag(d.transforms) for d in deps), default=0
-    )
+    max_lag = max(config.warmup().values())
     if config.split is not None:
         if config.split.scheme == "blocked":
             yield (
@@ -149,7 +137,7 @@ def _split_problems(config: ScenarioConfig) -> Iterator[str]:
                 "use 'expanding' to evaluate forecasting."
             )
         folds = config.folds()
-        if deps and folds:
+        if max_lag and folds:
             shortest = min(len(f.train_periods) for f in folds)
             if max_lag >= shortest:
                 yield (

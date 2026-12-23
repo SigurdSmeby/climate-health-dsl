@@ -43,6 +43,7 @@ import hashlib
 import importlib.util
 import json
 import math
+import os
 import shutil
 import subprocess
 import sys
@@ -55,14 +56,30 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from dsl.cli.report import write_results_page
+from dsl.cli.report import REPORT_NAME, is_our_page, write_results_page
+from dsl.core.config.schema import is_file_name
+from dsl.generators.from_csv import AS_TEXT
+
+
+def _is_remote(path: str) -> bool:
+    return "://" in path or path.startswith("builtin:")
 
 
 def model_path(model: dict) -> str:
     """The path as `chap eval` wants it: URLs and builtin: names untouched."""
     path = str(model["path"])
-    remote = "://" in path or path.startswith("builtin:")
-    return path if remote else str(Path(path).expanduser())
+    return path if _is_remote(path) else str(Path(path).expanduser())
+
+
+def _absolute(path: str, folder: Path) -> str:
+    """A model's path from any folder, since `chap eval` runs in its own.
+
+    A relative one is looked for beside models.yaml first, then from here.
+    """
+    if _is_remote(path) or Path(path).expanduser().is_absolute():
+        return path
+    beside = folder / path
+    return os.path.abspath(beside if beside.exists() else path)
 
 
 def _output(*command: str) -> str | None:
@@ -90,10 +107,18 @@ def question(probe_dir: Path, model: dict) -> dict:
     for world in "AB":
         data.update((probe_dir / world / "data.csv").read_bytes())
     asked = json.loads((probe_dir / "probe.json").read_text())["horizon"]
-    return {"config": model.get("config"), "noise_columns": model.get("noise_columns"),
+    # Several columns used to get the same noise; answers from then do not hold.
+    fixed = {"noise": "one draw per column"} if len(model.get("noise_columns") or {}) > 1 else {}
+    return {"config": model.get("config"), "noise_columns": model.get("noise_columns"), **fixed,
             "horizon": min(asked, model.get("max_horizon", asked)),
             "model_path": model_path(model), "model_code": model.get("code"),
             "data": data.hexdigest()}
+
+
+def _complete(answer: dict) -> bool:
+    """Does an answer have a number for every location and month?"""
+    return all(math.isfinite(value) for world in "AB"
+               for forecast in answer.get(world, {}).values() for value in forecast)
 
 
 def outdated(probe_dir: Path, name: str, model: dict) -> list[str]:
@@ -101,10 +126,13 @@ def outdated(probe_dir: Path, name: str, model: dict) -> list[str]:
 
     Answers from before this was recorded cannot be checked, and are trusted.
     """
-    saved = json.loads((probe_dir / "results" / f"{name}.json").read_text()).get("made_with")
+    answer = json.loads((probe_dir / "results" / f"{name}.json").read_text())
+    if not _complete(answer):
+        return ["forecast not complete"]
+    saved = answer.get("made_with")
     if saved is None:
         return []
-    return [key for key, value in question(probe_dir, model).items() if saved.get(key) != value]
+    return [f"{key} changed" for key, value in question(probe_dir, model).items() if saved.get(key) != value]
 
 
 def forecast(model: dict, csv: Path, drop: int, horizon: int, work: Path) -> dict[str, list[float]]:
@@ -113,16 +141,21 @@ def forecast(model: dict, csv: Path, drop: int, horizon: int, work: Path) -> dic
     The CSV ends with the probe's forecast window; ``drop`` trailing rows per
     location are cut when the model forecasts fewer periods than the probe asks.
     """
-    import xarray as xr  # only needed to read CHAP's answer, not to score it
-
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
-    df = pd.read_csv(csv)
+    df = pd.read_csv(csv, converters=AS_TEXT)
     df = df[df.groupby("location").cumcount(ascending=False) >= drop]
+    # Same seed for A and B, so the columns cannot explain a difference.
+    noise = np.random.default_rng(0)
     for column, mean in (model.get("noise_columns") or {}).items():
-        # Same seed for A and B, so the column cannot explain a difference.
-        df[column] = mean + np.random.default_rng(0).normal(0, 1, len(df))
+        df[column] = mean + noise.normal(0, 1, len(df))
     df.to_csv(work / "data.csv", index=False)
+    # CHAP would read the code "0301" as 301, and "NA" as missing. Names that
+    # do not survive that get a prefix, taken off the answer again below.
+    names, prefix = df["location"].tolist(), ""
+    if pd.read_csv(work / "data.csv")["location"].astype(str).tolist() != names:
+        prefix = "loc_"
+        df.assign(location=prefix + df["location"]).to_csv(work / "data.csv", index=False)
     (work / "config.yaml").write_text(yaml.safe_dump(model.get("config") or {"user_option_values": {}}))
     result = subprocess.run(
         ["chap", "eval", model_path(model), "data.csv", "eval.nc",
@@ -132,8 +165,10 @@ def forecast(model: dict, csv: Path, drop: int, horizon: int, work: Path) -> dic
     )
     if result.returncode or not (work / "eval.nc").exists():
         raise RuntimeError((result.stdout + result.stderr)[-1500:])
+    import xarray as xr  # only needed to read CHAP's answer, not to score it
     with xr.open_dataset(work / "eval.nc") as ds:
-        out = medians(ds.forecast, horizon)
+        out = {name.removeprefix(prefix): values
+               for name, values in medians(ds.forecast, horizon).items()}
     shutil.rmtree(work)
     return out
 
@@ -166,6 +201,8 @@ def answer(job: tuple[Path, str, dict]) -> tuple[str, str]:
     drop = probe["horizon"] - horizon
     a = forecast(model, probe_dir / "A/data.csv", drop, horizon, work / "A")
     b = forecast(model, probe_dir / "B/data.csv", drop, horizon, work / "B")
+    if not _complete({"A": a, "B": b}):
+        raise RuntimeError("the model ran, but its forecast has empty values")
     # Only this model's folder: another model may be at work beside it.
     shutil.rmtree(work, ignore_errors=True)
     cached.parent.mkdir(exist_ok=True)
@@ -213,6 +250,16 @@ def run_all(jobs: list, par: int) -> int:
     return len(failed)
 
 
+# Columns of the two CSVs. A swept field with one of these names, such as a
+# probe's `horizon`, is written as `swept_horizon`.
+_COLUMNS = {"dataset", "probe", "model", "series", "location", "horizon", "forecast_A",
+            "forecast_B", "truth_A", "truth_B", "log_reported", "log_truth", "reported",
+            "truth", "capture", "largest_reported"}
+
+# The column CHAP models forecast.
+_TARGET = "disease_cases"
+
+
 def collect(data: Path, models: dict) -> pd.DataFrame:
     """Every saved answer next to its truth and its sweep values, one row per horizon.
 
@@ -220,18 +267,23 @@ def collect(data: Path, models: dict) -> pd.DataFrame:
     that ``models`` shows to be outdated is left out.
     """
     index = data / "sweep.json"
-    params = {r["dir"]: {**r["params"], "seed": r["seed"]}
+    params = {r["dir"]: {**{f"swept_{k}" if k in _COLUMNS else k: v
+                            for k, v in r["params"].items()}, "seed": r["seed"]}
               for r in json.loads(index.read_text())["runs"]} if index.exists() else {}
     rows = []
     for probe_file in sorted(data.glob("**/probes/*/probe.json")):
         probe_dir = probe_file.parent
         dataset = probe_dir.parent.parent.relative_to(data).as_posix()
         truth = json.loads(probe_file.read_text())["truth"]
+        # With two diseases, the forecast answers for the target only.
+        truth = {_TARGET: truth[_TARGET]} if _TARGET in truth else truth
         for cached in sorted(probe_dir.glob("results/*.json")):
             name = cached.stem
             if name in models and outdated(probe_dir, name, models[name]):
                 continue
             got = json.loads(cached.read_text())
+            if not _complete(got):
+                continue
             for series, by_location in truth.items():
                 for location, expected in by_location.items():
                     for h, (fa, fb) in enumerate(zip(got["A"][location], got["B"][location])):
@@ -345,6 +397,11 @@ def load_models(path: Path, only: str | None) -> tuple[dict, list[str]]:
     pathless = [n for n, m in models.items() if not isinstance(m, dict) or "path" not in m]
     if pathless:
         sys.exit(f"error: these models in {path} need a 'path': {pathless}")
+    unusable = [n for n in models if not is_file_name(str(n))]
+    if unusable:
+        sys.exit(f"error: a model's answers are saved under its name in {path}, so the name must "
+                 f"not be empty, start with a dot, or hold / or \\: {unusable}")
+    models = {n: {**m, "path": _absolute(str(m["path"]), path.parent)} for n, m in models.items()}
     names = [n.strip() for n in only.split(",")] if only else list(models)
     unknown = set(names) - set(models)
     if unknown:
@@ -354,7 +411,7 @@ def load_models(path: Path, only: str | None) -> tuple[dict, list[str]]:
     if any(importlib.util.find_spec(m) is None for m in ("xarray", "netCDF4")):
         sys.exit("error: reading CHAP's answers needs two more packages: uv pip install -e '.[chap]'")
     missing = [f"{n}: {model_path(models[n])}" for n in names
-               if "://" not in model_path(models[n]) and not model_path(models[n]).startswith("builtin:")
+               if not _is_remote(model_path(models[n]))
                and not Path(model_path(models[n])).exists()]
     if missing:
         sys.exit(f"error: no model at this path in {path}\n  " + "\n  ".join(missing))
@@ -369,6 +426,10 @@ def ask(data: Path, models: dict, names: list[str], par: int, score_at: int | No
     if not probes:
         sys.exit(f"error: no probes under {data}; add a `probes:` block to the scenario")
 
+    page = data / REPORT_NAME
+    if page.exists() and not is_our_page(page):
+        sys.exit(f"error: {page} was not written by this tool, and the results page goes there; move it first")
+
     unchecked = 0
     for name, model in models.items():
         saved = [p for p in probes if (p / "results" / f"{name}.json").exists()]
@@ -378,7 +439,7 @@ def ask(data: Path, models: dict, names: list[str], par: int, score_at: int | No
         if changes:
             what = ", ".join(sorted({key for c in changes for key in c}))
             then = "running them again" if name in names else f"left out; add {name} to --only to run them again"
-            print(f"{name}: {len(changes)} saved answers are outdated ({what} changed), {then}")
+            print(f"{name}: {len(changes)} saved answers are outdated ({what}), {then}")
     if unchecked:
         print(f"note: {unchecked} saved answers do not say what made them, so they are used as they are. "
               "Delete their results/ folders to run them again.")

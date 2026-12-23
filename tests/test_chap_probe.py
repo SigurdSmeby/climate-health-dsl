@@ -169,3 +169,87 @@ def test_reads_the_forecast_from_old_and_new_chap(layout):
     forecast = xr.DataArray(values, dims=("location", first, "horizon_distance", "sample"),
                             coords={"location": ["a"]})
     assert chap_probe.medians(forecast, 2) == {"a": [5.0, 7.0]}
+
+
+def test_a_page_the_user_wrote_is_not_overwritten(folder, tmp_path):
+    (tmp_path / "data/results.html").write_text("mine")
+    with pytest.raises(SystemExit, match="not written by this tool"):
+        folder()
+
+
+def _sent(tmp_path, monkeypatch, frame, **model):
+    """What `forecast` hands to CHAP for this data."""
+    frame.to_csv(tmp_path / "in.csv", index=False)
+    monkeypatch.setattr(chap_probe.subprocess, "run", lambda *a, **k: chap_probe.subprocess.CompletedProcess(a, 1, "", ""))
+    with pytest.raises(RuntimeError):
+        chap_probe.forecast({"path": "m", **model}, tmp_path / "in.csv", 0, 1, tmp_path / "work")
+    return tmp_path / "work/data.csv"
+
+
+def test_each_noise_column_gets_its_own_noise(tmp_path, monkeypatch):
+    frame = pd.DataFrame({"time_period": ["2020-01", "2020-02"], "location": "a"})
+    sent = pd.read_csv(_sent(tmp_path, monkeypatch, frame, noise_columns={"t": 0, "h": 0}))
+    assert not np.allclose(sent.t, sent.h)
+    # The first column keeps the numbers it had when it was the only one.
+    assert np.allclose(sent.t, np.random.default_rng(0).normal(0, 1, 2))
+
+
+def _saved(data, name, truth, horizon=1):
+    probe = data / name / "probes/t"
+    (probe / "results").mkdir(parents=True)
+    (probe / "probe.json").write_text(json.dumps({"horizon": horizon, "truth": truth}))
+    (probe / "results/m.json").write_text(json.dumps({"A": {"a": [2.0]}, "B": {"a": [1.0]}}))
+
+
+def test_only_the_disease_the_model_forecasts_is_scored(tmp_path):
+    one = {"a": {"A": [3.0], "B": [1.0]}}
+    _saved(tmp_path, "d", {"dengue": one, "disease_cases": one})
+    assert chap_probe.collect(tmp_path, {}).series.tolist() == ["disease_cases"]
+
+
+def test_a_swept_probe_horizon_stays_in_the_results(tmp_path):
+    runs = [{"dir": f"h{h}", "params": {"horizon": h}, "seed": 1} for h in (3, 6)]
+    (tmp_path / "sweep.json").write_text(json.dumps({"runs": runs}))
+    for run in runs:
+        _saved(tmp_path, run["dir"], {"disease_cases": {"a": {"A": [3.0], "B": [1.0]}}})
+    long = chap_probe.collect(tmp_path, {})
+    assert long.swept_horizon.tolist() == [3, 6] and long.horizon.tolist() == [1, 1]
+    assert "swept_horizon" in table(summarise(long))
+
+
+def test_a_relative_model_path_is_found_from_any_folder(folder, tmp_path):
+    folder()
+    (tmp_path / "models.yaml").write_text("m: { path: one }\nremote: { path: 'https://x/y' }\n")
+    models, _ = chap_probe.load_models(tmp_path / "models.yaml", "m")
+    assert models["m"]["path"] == str(tmp_path / "one")
+    assert models["remote"]["path"] == "https://x/y"
+
+
+def test_a_model_name_with_a_slash_is_refused_before_any_run(tmp_path):
+    (tmp_path / "models.yaml").write_text("org/model: { path: . }")
+    with pytest.raises(SystemExit, match="org/model"):
+        chap_probe.load_models(tmp_path / "models.yaml", None)
+
+
+@pytest.mark.parametrize("names, sent", [
+    (["0301", "0302"], ["loc_0301", "loc_0302"]), (["NA", "b"], ["loc_NA", "loc_b"]),
+    (["301", "302"], ["301", "302"]), (["a", "b"], ["a", "b"])])
+def test_location_codes_reach_chap_whole(tmp_path, monkeypatch, names, sent):
+    frame = pd.DataFrame({"time_period": "2020-01", "location": names})
+    got = pd.read_csv(_sent(tmp_path, monkeypatch, frame), dtype=str)
+    assert got.location.tolist() == sent
+
+
+def test_an_empty_forecast_fails_that_model_only(folder, tmp_path, monkeypatch, capsys):
+    whole = chap_probe.forecast
+    monkeypatch.setattr(chap_probe, "forecast", lambda model, *rest: {
+        k: [float("nan")] * 2 if model["path"].endswith("two") else v
+        for k, v in whole(model, *rest).items()})
+    job = (folder.probe, "two", {"path": str(tmp_path / "two")})
+    assert "empty values" in chap_probe._safe(job)[2]
+    assert not (folder.probe / "results/two.json").exists()
+    # One saved before this was checked: left out, and asked again.
+    folder("one")
+    (folder.probe / "results/two.json").write_text('{"A": {"a": [NaN, 1]}, "B": {"a": [1, 1]}}')
+    assert folder("one")[1] == ["one"]
+    assert "forecast not complete" in capsys.readouterr().out

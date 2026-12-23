@@ -17,10 +17,10 @@ number was wanted.
 
 A ``sweep:`` in the YAML is the trigger; there is no flag.
 """
-import copy
 import itertools
 import math
 import sys
+from decimal import Decimal
 from typing import Any
 
 SWEEP_KEY = "sweep"
@@ -177,22 +177,22 @@ def _values(spec: Any, where: str) -> list:
     # an index entry to match. A generated value is rounded to the decimals
     # its own inputs carry; a value the author typed is never touched.
     decimals = max(_decimals(start), _decimals(step))
-    return [round(value, decimals) for value in values] if decimals else values
+    values = [round(value, decimals) for value in values] if decimals else values
+    if len(set(values)) < len(values):
+        raise ValueError(
+            f"sweep range on '{where}': step {step} is too small to tell the "
+            f"values around {start} apart."
+        )
+    return values
 
 
 def _decimals(value: float) -> int:
     """How many decimal places ``value`` is written with.
 
     Read from its shortest exact repr rather than computed, so 0.1 gives 1
-    and 0.05 gives 2 without inheriting the binary expansion.
+    and 5e-05 gives 5 without inheriting the binary expansion.
     """
-    text = repr(float(value))
-    if "e" in text or "E" in text:
-        # An exponent form (1e-05) has no literal decimals to count; leave
-        # such a range unrounded rather than guessing a precision.
-        return 0
-    _, _, fraction = text.partition(".")
-    return 0 if fraction == "0" else len(fraction)
+    return max(-Decimal(repr(float(value))).normalize().as_tuple().exponent, 0)
 
 
 def _slug(value: Any) -> str:
@@ -355,9 +355,22 @@ def expand_sweeps(scenario: dict) -> list[tuple[str, dict, dict]]:
     return runs
 
 
+def _unshared(node: Any) -> Any:
+    """A copy where a YAML alias (``*rain``) is its own block.
+
+    deepcopy keeps an aliased block shared, so setting a swept value in one
+    place also changed it in the other, and the labels no longer matched.
+    """
+    if isinstance(node, dict):
+        return {key: _unshared(value) for key, value in node.items()}
+    if isinstance(node, list):
+        return [_unshared(value) for value in node]
+    return node
+
+
 def _replace(scenario: dict, assignments: list[tuple[tuple, Any]]) -> dict:
     """A deep copy of ``scenario`` with each path set to its value."""
-    variant = copy.deepcopy(scenario)
+    variant = _unshared(scenario)
     for path, value in assignments:
         target = variant
         for segment in path[:-1]:

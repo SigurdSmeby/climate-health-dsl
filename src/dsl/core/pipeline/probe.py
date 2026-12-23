@@ -18,8 +18,25 @@ from dsl.core.pipeline.engine import run
 PROBES_DIRNAME = "probes"
 
 
+def is_our_probes(root: Path) -> bool:
+    """Was this ``probes/`` written by a previous run, or is it the user's own?"""
+    return root.is_dir() and all(
+        (entry / "probe.json").is_file() for entry in root.iterdir()
+    )
+
+
 def write_probes(config: ScenarioConfig, df: pd.DataFrame, out_dir: Path) -> list[str]:
-    """Write ``probes/<name>/{A,B}/data.csv`` and ``probe.json`` for each probe.
+    """``build_probes`` and ``place_probes`` in one step."""
+    warnings = build_probes(config, df, out_dir)
+    place_probes(config, out_dir)
+    return warnings
+
+
+def build_probes(config: ScenarioConfig, df: pd.DataFrame, out_dir: Path) -> list[str]:
+    """Write ``{A,B}/data.csv`` and ``probe.json`` for each probe, set aside.
+
+    They go in a hidden folder until ``place_probes`` moves them in, so a
+    probe that cannot be built leaves the earlier run as it was.
 
     Args:
         config: The validated scenario.
@@ -32,16 +49,20 @@ def write_probes(config: ScenarioConfig, df: pd.DataFrame, out_dir: Path) -> lis
         (a standardized parent rescales the whole series, for one).
 
     Errors Caught (raised to caller):
-        ValueError: If the event does not fire in the probed period.
+        ValueError: If the event does not fire in the probed period, or
+            ``probes/`` holds files this tool did not write.
     """
-    out_dir = Path(out_dir)
-    root = out_dir / PROBES_DIRNAME
+    root = Path(out_dir) / PROBES_DIRNAME
+    drop_unplaced_probes(out_dir)
     if not config.probes:
-        shutil.rmtree(root, ignore_errors=True)
         return []
-    # Built beside the old ones, so answers to unchanged probes can carry over.
-    fresh = out_dir / f".{PROBES_DIRNAME}"
-    shutil.rmtree(fresh, ignore_errors=True)
+    if root.exists() and not is_our_probes(root):
+        raise ValueError(
+            f"{root} holds files this tool did not write, so the probes will "
+            f"not be placed there. Point -o at a new or empty folder, or move "
+            f"that folder aside."
+        )
+    fresh = _unplaced(out_dir)
     warnings = []
     counted = [spec.name for spec in config.series if spec.counts is not None]
     truth_a = run(config, expected=True)
@@ -86,12 +107,32 @@ def write_probes(config: ScenarioConfig, df: pd.DataFrame, out_dir: Path) -> lis
             "first_period": df.time_period.iloc[first],
             "truth": truth,
         }, indent=2))
+    return warnings
+
+
+def place_probes(config: ScenarioConfig, out_dir: Path) -> None:
+    """Replace the old ``probes/`` by the ones ``build_probes`` set aside.
+
+    Answers to unchanged probes carry over. A ``probes/`` folder this tool
+    did not write is left alone.
+    """
+    root, fresh = Path(out_dir) / PROBES_DIRNAME, _unplaced(out_dir)
     for name in config.probes:
         if _same_question(root / name, fresh / name):
             _copy_results(root / name, fresh / name)
-    shutil.rmtree(root, ignore_errors=True)
-    fresh.rename(root)
-    return warnings
+    if is_our_probes(root):
+        shutil.rmtree(root)
+    if config.probes:
+        fresh.rename(root)
+
+
+def drop_unplaced_probes(out_dir: Path) -> None:
+    """Remove what ``build_probes`` set aside, if the run stopped before using it."""
+    shutil.rmtree(_unplaced(out_dir), ignore_errors=True)
+
+
+def _unplaced(out_dir: Path) -> Path:
+    return Path(out_dir) / f".{PROBES_DIRNAME}"
 
 
 def _same_question(old: Path, new: Path) -> bool:
