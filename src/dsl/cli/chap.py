@@ -141,8 +141,6 @@ def forecast(model: dict, csv: Path, drop: int, horizon: int, work: Path) -> dic
     The CSV ends with the probe's forecast window; ``drop`` trailing rows per
     location are cut when the model forecasts fewer periods than the probe asks.
     """
-    import xarray as xr  # only needed to read CHAP's answer, not to score it
-
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
     df = pd.read_csv(csv, converters=AS_TEXT)
@@ -167,6 +165,7 @@ def forecast(model: dict, csv: Path, drop: int, horizon: int, work: Path) -> dic
     )
     if result.returncode or not (work / "eval.nc").exists():
         raise RuntimeError((result.stdout + result.stderr)[-1500:])
+    import xarray as xr  # only needed to read CHAP's answer, not to score it
     with xr.open_dataset(work / "eval.nc") as ds:
         out = {name.removeprefix(prefix): values
                for name, values in medians(ds.forecast, horizon).items()}
