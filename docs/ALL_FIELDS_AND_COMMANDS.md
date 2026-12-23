@@ -64,7 +64,7 @@ Writes `folds/fold_N/{train,test}.csv` plus a report. Omit for a single dataset.
 | `kind` | required | `time` (forecast forward) or `location` (generalise to unseen places). |
 | `k` | 1, or the location count | Number of folds. `k: 1` is a plain holdout. |
 | `scheme` | `expanding` | Time only. `expanding` trains on periods *before* the test block; `blocked` tests each period once but trains on later ones too, and warns it can leak the future. |
-| `min_train` | unset | Time only. Floor on fold 0's training size. |
+| `min_train` | unset | `expanding` only. Floor on fold 0's training size. |
 
 With `kind: time, k: 5` over 120 periods, folds train on 0–19, 0–39, 0–59,
 0–79, 0–99, each testing the 20 periods that follow. An expanding split keeps
@@ -176,6 +176,10 @@ Population is **not** here — it belongs to the location.
 ## Generators
 
 A series' `generate:` names one of these.
+
+On **daily** data the two seasonal ones count a year as 365 days, so their peak
+comes one day earlier after each leap year: about five days in twenty years.
+Weekly and monthly peaks stay in place.
 
 ### `seasonal_spike` — rainy season
 
@@ -431,7 +435,8 @@ out/study/
 | Repeated values | An error. `sweep: [2, 2]` would give two runs one directory name. |
 | Per-run metadata | Each directory's `metadata.json` holds **that combination's** values, so any one reproduces alone: `dsl run out/study/spike_height_30__lag_2/metadata.json -o out/repro`. |
 | `sweep.json` | An index at the root saying which directory is which run — see below. |
-| The output folder | Stale results are cleared first, so it must hold only this tool's own output — a folder with anything else in it is refused, naming what stopped it. The set is built aside and swapped in, so a failure partway never replaces a good set with half of one. |
+| The output folder | Stale results are cleared first, so it must hold only this tool's own output — a folder with anything else in it is refused, naming what stopped it. The set is built aside and swapped in, so a failure partway leaves the old set as it was. A plain run into the same folder removes `sweep.json` but keeps the sweep's datasets. |
+| Limit | 10,000 datasets. More is an error, since it is nearly always a mistyped `step`. |
 | Not with | `--watch`. |
 
 ### `sweep.json`

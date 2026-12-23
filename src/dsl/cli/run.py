@@ -161,6 +161,11 @@ def _run_once(
         for warning in write_probes(config, df, out_dir):
             warn(warning)
         _drop_scores(out_dir)
+        # An index left by a sweep does not list this run.
+        if (out_dir / _SWEEP_INDEX_NAME).is_file():
+            (out_dir / _SWEEP_INDEX_NAME).unlink()
+            print(f"Removed {_SWEEP_INDEX_NAME}: it listed an earlier sweep's "
+                  f"datasets, which are still in {shown}/.")
         print(f"Wrote {len(df)} rows to {shown}/")
 
         if plot:
@@ -244,6 +249,9 @@ def _would_lose(lost: list[Path], out_dir: Path) -> str:
 # Where a multi-run set is built before being swapped in. Left behind
 # only by a run killed mid-write, and cleared by the next one.
 _STAGING_NAME = ".partial"
+
+# Where a set being replaced waits until the new one is in place.
+_REPLACED_NAME = ".replaced"
 
 # Every plot file a run can write, derived from the formats the CLI
 # accepts so the two cannot drift — the hand-written list had fallen
@@ -344,6 +352,34 @@ def _foreign_entries(out_dir: Path, keep: set[str]) -> list[str]:
     return foreign[:5] + ["…"] if len(foreign) > 5 else foreign
 
 
+def _swap_in(staging: Path, out_dir: Path) -> None:
+    """Replace what ``out_dir`` holds with what ``staging`` holds.
+
+    Only renames, until the new set is in place: if one fails, the ones
+    before it are undone, so the folder never holds parts of two sets. Only
+    then is the old set deleted. Everything here is output this tool wrote;
+    ``_foreign_entries`` refused the folder otherwise.
+    """
+    replaced = out_dir / _REPLACED_NAME
+    replaced.mkdir()
+    moved: list[tuple[Path, Path]] = []
+    old = [e for e in out_dir.iterdir() if e not in (staging, replaced)]
+    try:
+        for source, folder in [
+            *((entry, replaced) for entry in old),
+            *((entry, out_dir) for entry in list(staging.iterdir())),
+        ]:
+            source.rename(folder / source.name)
+            moved.append((source, folder / source.name))
+    except BaseException:  # Ctrl-C too
+        for source, target in reversed(moved):
+            target.rename(source)
+        replaced.rmdir()
+        raise
+    _drop_scores(replaced)
+    shutil.rmtree(replaced)
+
+
 def _run_set(
     args: argparse.Namespace,
     out_dir: Path,
@@ -366,6 +402,16 @@ def _run_set(
     # Checked before anything is written — and before announcing the work,
     # so a refusal is not printed under a line saying it had begun.
     keep = {label for label, _, _ in runs}
+    replaced = out_dir / _REPLACED_NAME
+    if replaced.exists():
+        print(
+            f"error: an earlier run was stopped while it replaced the results "
+            f"in {out_dir}/.\n"
+            f"       The older results are in {replaced}/. Move them somewhere "
+            f"safe or delete that folder, then run again.",
+            file=sys.stderr,
+        )
+        return 1
     if out_dir.is_dir():
         foreign = _foreign_entries(out_dir, keep)
         if foreign:
@@ -409,39 +455,9 @@ def _run_set(
             print(f"error: {_would_lose(lost, out_dir)}", file=sys.stderr)
             return 1
         carry_answers(out_dir, staging)
-        _drop_scores(out_dir)
-
-        # A complete set exists, so the old one can go. Everything here is
-        # output this tool wrote — the foreign check above already refused
-        # the folder otherwise.
-        #
-        # Each new directory is moved into place over the old one FIRST, so
-        # a kill partway leaves a mix of complete runs rather than a gap.
-        # Only then is whatever the new set does not cover removed: extra
-        # directories from a wider previous sweep, and a single run's CSVs
-        # from a plain run into the same folder. A true atomic swap would need
-        # to exchange two directories, which no portable call offers.
-        staged = sorted(staging.iterdir())
-        for fresh in staged:
-            landing = out_dir / fresh.name
-            if landing.is_dir():
-                shutil.rmtree(landing)
-            fresh.rename(landing)
-        written = {run_dir.name for run_dir in staged}
-        # Before the stale sweep, so the folder is already marked as a
-        # set's own if anything below fails partway.
-        _write_sweep_index(out_dir, runs)
-        for stale in out_dir.iterdir():
-            if (
-                stale == staging
-                or stale.name in written
-                or stale.name == _SWEEP_INDEX_NAME
-            ):
-                continue
-            if stale.is_dir():
-                shutil.rmtree(stale)
-            else:
-                stale.unlink()
+        # Before the swap, so a full disk stops here and not halfway.
+        _write_sweep_index(staging, runs)
+        _swap_in(staging, out_dir)
     finally:
         if staging.exists():
             shutil.rmtree(staging)
@@ -540,4 +556,8 @@ def _run_sweep(args: argparse.Namespace, out_dir: Path) -> int:
         msg = _friendly_error(exc) if isinstance(exc, ValidationError) else exc
         print(f"error: {msg}", file=sys.stderr)
         return 1
-    return _run_set(args, out_dir, runs)
+    try:
+        return _run_set(args, out_dir, runs)
+    except OSError as exc:
+        print(f"error: could not write to {out_dir}/: {exc}", file=sys.stderr)
+        return 1

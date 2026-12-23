@@ -209,6 +209,21 @@ def test_every_planted_event_lands_in_exactly_one_side():
     assert counted == report["total_events"]
 
 
+def test_an_outbreak_crossing_the_split_counts_on_both_sides():
+    """Only its first period was looked at, so a test half with an outbreak
+    in it was reported as having none."""
+    config = _config(
+        split={"kind": "time", "k": 3}, n_total=60, seed=3,
+        series=[series_dict("cases", generate="outbreak_shocks",
+                            params={"rate": 0.6, "magnitude": 20, "duration": 6})],
+    )
+    fold = build_report(config, run(config))["folds"][1]
+    train, test = (fold[side]["events"]["cases"]["outbreak"] for side in ("train", "test"))
+    assert (train["count"], test["count"]) == (1, 1)
+    # Named by the first period it has on that side.
+    assert train["periods"][0] < fold["test"]["first_period"] == test["periods"][0]
+
+
 def test_declared_events_are_counted_too():
     config = _config(
         split={"kind": "time", "k": 1},

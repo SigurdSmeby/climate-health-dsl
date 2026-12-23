@@ -131,6 +131,14 @@ def test_min_train_larger_than_the_series_rejected():
         )
 
 
+def test_min_train_on_a_blocked_split_rejected():
+    """It has nothing to act on there, and was silently ignored."""
+    with pytest.raises(ValidationError, match="only to an expanding split"):
+        parse_config(
+            _scenario({"kind": "time", "k": 3, "scheme": "blocked", "min_train": 20})
+        )
+
+
 def test_too_many_time_folds_for_the_series_rejected():
     with pytest.raises(ValidationError, match="k"):
         parse_config(_scenario({"kind": "time", "k": 50}, n_total=10))

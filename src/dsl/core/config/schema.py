@@ -160,7 +160,7 @@ class SplitSpec(BaseModel):
             self, with scheme defaulted for a time split.
 
         Errors Caught (raised to caller):
-            ValueError: If a location split is given time-only options.
+            ValueError: If an option is given that the split cannot use.
         """
         if self.kind == "location":
             if self.scheme is not None:
@@ -172,6 +172,11 @@ class SplitSpec(BaseModel):
                 raise ValueError(
                     "'min_train' applies only to a time split."
                 )
+        elif self.scheme == "blocked" and self.min_train is not None:
+            raise ValueError(
+                "'min_train' applies only to an expanding split; a blocked "
+                "split trains every fold on all the periods it does not test."
+            )
         elif self.scheme is None:
             # Expanding is the forecasting default: never train on the future.
             object.__setattr__(self, "scheme", "expanding")
