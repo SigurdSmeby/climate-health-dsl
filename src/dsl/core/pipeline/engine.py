@@ -65,12 +65,11 @@ def run(
         if not event_masks[event][period]:
             raise ValueError(
                 f"event '{event}' does not fire in period {period}, so there "
-                f"is nothing to take away there."
+                f"is nothing to take away there. Add 'at: [{period}]' to the "
+                f"event to make it fire there in every run."
             )
-        event_masks[event] = event_masks[event].copy()
-        event_masks[event][period] = False
     frames = [
-        _run_one_location(config, location, event_masks, expected)
+        _run_one_location(config, location, event_masks, expected, without)
         for location in config.locations
     ]
     return pd.concat(frames, ignore_index=True)
@@ -191,6 +190,7 @@ def _run_one_location(
     location: str,
     event_masks: dict[str, np.ndarray],
     expected: bool = False,
+    without: "tuple[str, int] | None" = None,
 ) -> pd.DataFrame:
     """Build every series for a single location and assemble its frame.
 
@@ -218,7 +218,7 @@ def _run_one_location(
     for name in config.series_order():
         spec = by_name[name]
         series, series_population = _build_series(
-            config, spec, location, values, event_masks, expected
+            config, spec, location, values, event_masks, expected, without
         )
         values[name] = series
         # Every count series resolves the same per-location population, so
@@ -254,6 +254,7 @@ def _build_series(
     built: dict[str, np.ndarray],
     event_masks: dict[str, np.ndarray],
     expected: bool = False,
+    without: "tuple[str, int] | None" = None,
 ) -> tuple[np.ndarray, "np.ndarray | None"]:
     """Build one series: base, parents, events, persistence, counts, gaps.
 
@@ -302,6 +303,7 @@ def _build_series(
             signal,
             event_masks[name],
             _child_rng(config.seed, location, "event-strength", spec.name, name),
+            skip=without[1] if without and without[0] == name else None,
         )
 
     population = None
@@ -325,8 +327,10 @@ def _build_series(
             _child_rng(config.seed, location, "counts", spec.name),
             expected=expected,
         )
-        if expected:
-            return signal, population
+    # The truth is what would have been there, so a gap in any series, a
+    # driver included, is left out of it.
+    if expected:
+        return signal, population
 
     signal = apply_missing(
         signal,

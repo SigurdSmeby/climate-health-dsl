@@ -89,7 +89,7 @@ series:
 |---|---|
 | `rate` | Probability per period, seeded. Exactly one of `rate`/`at`/`count`/`per_fold`. |
 | `count` | Exactly this many, at random periods, seeded. A number, so it can be swept, unlike `at`. With `at` as well, the listed periods fire too, so a probe can take away one known firing of an ordinary event. |
-| `min_gap` | With `count`: at least this many periods between two events. Default `1`. |
+| `min_gap` | With `count`: at least this many periods between two events, and between a drawn event and one listed in `at`. Default `1`. |
 | `between` | With `count`: `[first, last]` periods to draw from, inclusive. Default the whole series. A count that can't fit with its gap is refused. |
 | `months` | With `rate` or `count`: fire only in these calendar months, e.g. `[6]` for every June with `rate: 1`, or `[10, 11, 1, 2]` to keep storms out of season. Weekly data maps week w to month `w * 12 // 52 + 1`. Not for yearly data. |
 | `at` | Explicit period offsets, fully deterministic. An empty list is an event that never fires — what `per_fold: [0, 0, 0]` resolves to, so a run can be reproduced from its own `metadata.json`. |
@@ -321,6 +321,7 @@ A new output type is one self-registering file — see the [how-to](HOW_TO.md).
 | `--plot-ticks N` | one year | Gridline every N periods. The default follows `period`, so 12 on monthly data and every tick is the same month. Use `6` for a half-year grid. |
 | `--watch` | off | Re-run on every save; live-reloading plot with `--plot`. |
 | `--new` | off | Skip the continue-or-new prompt. |
+| `--discard-answers` | off | Write even if it deletes saved model answers. Without it such a run is refused; see [Probes](#probes-ask-a-model-what-one-event-did). |
 
 ## Presets: start from a scenario, write only the difference
 
@@ -499,7 +500,8 @@ For each probe the run writes `probes/<name>/`:
 
 - `A/data.csv`: the dataset as generated, cut after `at + horizon`.
 - `B/data.csv`: the same world without that one firing. Every random stream
-  is unchanged, so the two differ only by what the event caused.
+  is unchanged, so the two differ only by what the event caused. The other
+  firings keep their own strength and delay.
 - `probe.json`: the probe, and `truth`: the expected count of every count
   series in each world, per location and horizon, without noise. The planted
   effect is `truth.A / truth.B`, worked out by the generator, so it stays
@@ -507,7 +509,9 @@ For each probe the run writes `probes/<name>/`:
 
 A warning is printed if A and B differ before `at`: the training data then
 already depends on what the probe takes away. A parent with
-`standardize: true` does this, because the event moves its spread.
+`standardize: true` does this, because the event moves its spread. `dsl run`
+also warns when the event reaches the cases only after the `horizon`, since
+such a probe looks exactly like a control.
 
 `tools/chap_probe.py` runs CHAP models on every probe in a run or sweep and
 scores the answers:
@@ -526,6 +530,17 @@ whole window. 100 is all of it, 0 is no reaction. With one affected month it is
 control, where nothing was planted, is read at the horizon the sweep's planted
 runs use, so a false effect shows up there. If the sweep has none, pass
 `--score-at` with the horizon to read. See the script's docstring for `models.yaml`.
+
+**Saved answers.** Each answer is kept in `probes/<name>/results/<model>.json`,
+where `made_with` records the model's settings, its git commit, the CHAP version
+and a hash of the data. Running the script again reuses an answer only if the
+settings, model code and data are the same. A new CHAP version is recorded but
+does not by itself trigger a new run. The two CSVs cover every model with
+answers, also with `--only`.
+
+`dsl run` into the same folder keeps the answers to probes that come out
+identical, and refuses to write if any other answer would be lost.
+`--discard-answers` overrides that.
 
 ## Output
 

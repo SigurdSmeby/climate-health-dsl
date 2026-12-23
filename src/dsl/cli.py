@@ -165,6 +165,14 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="skip the continue prompt; always write a fresh auto-named folder",
     )
+    run_parser.add_argument(
+        "--discard-answers",
+        action="store_true",
+        help=(
+            "write even if it deletes saved model answers (probes/*/results/); "
+            "without it such a run is refused"
+        ),
+    )
     args = parser.parse_args(argv)
 
     if args.command == "new":
@@ -194,7 +202,7 @@ def main(argv: list[str] | None = None) -> int:
 
     code = _run_once(
         args.scenario, out_dir, args.plot, args.plot_format,
-        tick_every=args.plot_ticks,
+        tick_every=args.plot_ticks, discard_answers=args.discard_answers,
     )
     if code != 0 or not args.watch:
         return code
@@ -202,7 +210,7 @@ def main(argv: list[str] | None = None) -> int:
     # browser re-reads plot.html). A first-run failure already returned above.
     return _watch_loop(
         args.scenario, out_dir, args.plot, args.plot_format,
-        tick_every=args.plot_ticks,
+        tick_every=args.plot_ticks, discard_answers=args.discard_answers,
     )
 
 

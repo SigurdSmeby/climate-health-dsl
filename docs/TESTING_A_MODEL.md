@@ -178,10 +178,10 @@ that looks 3 months back cannot see a delay of 5.
 
 | Problem | Why, and what to do |
 |---|---|
-| You changed a model's `config`, but the result is the same | Answers are saved by model name. Give the changed model a new name. |
-| `dsl run` says the folder "holds files this tool did not write" | The folder has model results in it. Use a new `-o` folder for each version of a test. |
-| Model answers disappeared | `dsl run` into the same folder rebuilds the probes and deletes their answers. Same advice. |
-| The summary only has one of your models | `--only` rewrites the summary for the models you name. Run again with all of them; saved answers are reused. |
+| "saved model answers to probes this run would change" | The scenario changed, so the old answers no longer fit the data. Use a new `-o` folder, or add `--discard-answers` to delete them. |
+| "saved answers are outdated" | The model's settings, code or data changed. The script runs those again by itself. To keep both versions, give the changed model a new name. |
+| "sits at its ceiling" | Most months are at `max_rate`, so no effect can show. Use a smaller weight, `effect`, or `standardize: true`. |
+| "the forecast covers 1 to ..." | The effect lands after the forecast ends. Raise the probe's `horizon`. |
 | "event does not fire in period 119" | The probed event needs that period in `at:`. |
 | "answers have no 'reported'" | Nothing was planted, and no other run shows which month to read. Pass `--score-at 3` with the month you expect. |
 | Every truth is 1.0 | The `horizon` is shorter than the lag, or the ratio is 1.0. |

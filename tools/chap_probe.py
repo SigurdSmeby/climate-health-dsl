@@ -37,12 +37,15 @@ location:
               whole window: 100 is all of it, 0 none. With one affected month
               it is 100 * log(reported) / log(truth).
 
-Each answer is cached under probes/<name>/results/, so an interrupted run
-picks up where it stopped.
+Each answer is saved under probes/<name>/results/ with what made it: the
+model's settings, its git commit, the CHAP version and a hash of the data. An
+interrupted run picks up where it stopped, and an answer made with other
+settings, model code or data is run again instead of reused.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import shutil
@@ -56,6 +59,55 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import yaml
+
+
+def model_path(model: dict) -> str:
+    """The path as `chap eval` wants it: URLs and builtin: names untouched."""
+    path = str(model["path"])
+    remote = "://" in path or path.startswith("builtin:")
+    return path if remote else str(Path(path).expanduser())
+
+
+def _output(*command: str) -> str | None:
+    """What a command prints, or None if it fails or does not exist."""
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, check=False)
+    except OSError:
+        return None
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def model_code(model: dict) -> str | None:
+    """The model's git commit, plus a hash of uncommitted edits if it has any."""
+    path = model_path(model)
+    commit = _output("git", "-C", path, "rev-parse", "HEAD")
+    if commit is None:
+        return None
+    edits = _output("git", "-C", path, "diff", "HEAD", "--", ".")
+    return f"{commit}+{hashlib.sha256(edits.encode()).hexdigest()[:12]}" if edits else commit
+
+
+def question(probe_dir: Path, model: dict) -> dict:
+    """Everything that decides a model's answer. A change in any means: ask again."""
+    data = hashlib.sha256()
+    for world in "AB":
+        data.update((probe_dir / world / "data.csv").read_bytes())
+    asked = json.loads((probe_dir / "probe.json").read_text())["horizon"]
+    return {"config": model.get("config"), "noise_columns": model.get("noise_columns"),
+            "horizon": min(asked, model.get("max_horizon", asked)),
+            "model_path": model_path(model), "model_code": model.get("code"),
+            "data": data.hexdigest()}
+
+
+def outdated(probe_dir: Path, name: str, model: dict) -> list[str]:
+    """What has changed since this answer was saved; empty if it still holds.
+
+    Answers from before this was recorded cannot be checked, and are trusted.
+    """
+    saved = json.loads((probe_dir / "results" / f"{name}.json").read_text()).get("made_with")
+    if saved is None:
+        return []
+    return [key for key, value in question(probe_dir, model).items() if saved.get(key) != value]
 
 
 def forecast(model: dict, csv: Path, drop: int, horizon: int, work: Path) -> dict[str, list[float]]:
@@ -76,7 +128,7 @@ def forecast(model: dict, csv: Path, drop: int, horizon: int, work: Path) -> dic
     df.to_csv(work / "data.csv", index=False)
     (work / "config.yaml").write_text(yaml.safe_dump(model.get("config") or {"user_option_values": {}}))
     result = subprocess.run(
-        ["chap", "eval", str(Path(model["path"]).expanduser()), "data.csv", "eval.nc",
+        ["chap", "eval", model_path(model), "data.csv", "eval.nc",
          "--backtest-params.n-periods", str(horizon), "--backtest-params.n-splits", "1",
          "--model-configuration-yaml", "config.yaml"],
         cwd=work, capture_output=True, text=True, timeout=7200, check=False,
@@ -95,19 +147,21 @@ def answer(job: tuple[Path, str, dict]) -> tuple[str, str]:
     """Run one model on one probe's A and B, caching the result."""
     probe_dir, name, model = job
     cached = probe_dir / "results" / f"{name}.json"
-    if cached.exists():
+    if cached.exists() and not outdated(probe_dir, name, model):
         return str(probe_dir), "cached"
     started = time.time()
     probe = json.loads((probe_dir / "probe.json").read_text())
-    horizon = min(probe["horizon"], model.get("max_horizon", probe["horizon"]))
+    asked = question(probe_dir, model)
+    horizon = asked["horizon"]
     work = probe_dir / "work" / name
     drop = probe["horizon"] - horizon
     a = forecast(model, probe_dir / "A/data.csv", drop, horizon, work / "A")
     b = forecast(model, probe_dir / "B/data.csv", drop, horizon, work / "B")
-    shutil.rmtree(probe_dir / "work", ignore_errors=True)
+    # Only this model's folder: another model may be at work beside it.
+    shutil.rmtree(work, ignore_errors=True)
     cached.parent.mkdir(exist_ok=True)
     tmp = cached.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"A": a, "B": b}))
+    tmp.write_text(json.dumps({"A": a, "B": b, "made_with": {**asked, "chap": model.get("chap")}}))
     tmp.rename(cached)
     return str(probe_dir), f"{name} {time.time() - started:.0f}s"
 
@@ -141,8 +195,12 @@ def run_all(jobs: list, par: int) -> int:
     return len(failed)
 
 
-def collect(data: Path, names: list[str]) -> pd.DataFrame:
-    """Every cached answer next to its truth and its sweep values, one row per horizon."""
+def collect(data: Path, models: dict) -> pd.DataFrame:
+    """Every saved answer next to its truth and its sweep values, one row per horizon.
+
+    All models with answers are included, not only those just run. An answer
+    that ``models`` shows to be outdated is left out.
+    """
     index = data / "sweep.json"
     params = {r["dir"]: {**r["params"], "seed": r["seed"]}
               for r in json.loads(index.read_text())["runs"]} if index.exists() else {}
@@ -151,9 +209,9 @@ def collect(data: Path, names: list[str]) -> pd.DataFrame:
         probe_dir = probe_file.parent
         dataset = probe_dir.parent.parent.relative_to(data).as_posix()
         truth = json.loads(probe_file.read_text())["truth"]
-        for name in names:
-            cached = probe_dir / "results" / f"{name}.json"
-            if not cached.exists():
+        for cached in sorted(probe_dir.glob("results/*.json")):
+            name = cached.stem
+            if name in models and outdated(probe_dir, name, models[name]):
                 continue
             got = json.loads(cached.read_text())
             for series, by_location in truth.items():
@@ -228,11 +286,38 @@ def main() -> int:
     probes = sorted({p.parent for p in args.data.glob("**/probes/*/probe.json")})
     if not probes:
         sys.exit(f"error: no probes under {args.data}; add a `probes:` block to the scenario")
+    if shutil.which("chap") is None:
+        sys.exit("error: the `chap` command was not found; is chap-core installed?")
+    missing = [f"{n}: {model_path(models[n])}" for n in names
+               if "://" not in model_path(models[n]) and not model_path(models[n]).startswith("builtin:")
+               and not Path(model_path(models[n])).exists()]
+    if missing:
+        sys.exit("error: no model at this path in " + str(args.models) + "\n  " + "\n  ".join(missing))
+    # Looked up once, not once per job.
+    version = _output("chap", "--version")
+    models = {n: {**m, "code": model_code(m), "chap": version} for n, m in models.items()}
+
+    unchecked = 0
+    for name, model in models.items():
+        saved = [p for p in probes if (p / "results" / f"{name}.json").exists()]
+        unchecked += sum("made_with" not in json.loads((p / "results" / f"{name}.json").read_text())
+                         for p in saved)
+        changes = [c for p in saved if (c := outdated(p, name, model))]
+        if changes:
+            what = ", ".join(sorted({key for c in changes for key in c}))
+            then = "running them again" if name in names else f"left out; add {name} to --only to run them again"
+            print(f"{name}: {len(changes)} saved answers are outdated ({what} changed), {then}")
+    if unchecked:
+        print(f"note: {unchecked} saved answers do not say what made them, so they are used as they are. "
+              "Delete their results/ folders to run them again.")
+
     jobs = [(p, n, models[n]) for n in names for p in probes]
     print(f"{len(probes)} probes x {len(names)} models = {len(jobs)} jobs", flush=True)
     failed = run_all(jobs, args.par)
 
-    long = collect(args.data, names)
+    long = collect(args.data, models)
+    if long.empty:
+        sys.exit("error: no model gave an answer, so there is nothing to score; see the failures above")
     long.to_csv(args.data / "probe_results.csv", index=False)
     summary = summarise(long, args.score_at)
     summary.to_csv(args.data / "probe_summary.csv", index=False)

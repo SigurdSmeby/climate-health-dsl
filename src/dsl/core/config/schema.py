@@ -253,7 +253,15 @@ class EventSpec(BaseModel):
                 )
             allowed = np.isin(months, self.months)
         if self.count is not None:
-            if self.months is None:
+            first, last = self.between or (0, n_total - 1)
+            close = [p for p in self.at or []
+                     if first - self.min_gap < p < last + self.min_gap]
+            if close:
+                # The listed firings take room among the random ones.
+                for p in close:
+                    allowed[max(p - self.min_gap + 1, 0):p + self.min_gap] = False
+                mask = self._draw_count_around(allowed, rng)
+            elif self.months is None:
                 mask = self._draw_count(n_total, rng)
             else:
                 mask = self._draw_count_in(allowed, rng)
@@ -264,6 +272,39 @@ class EventSpec(BaseModel):
             mask[self.at] = True
             return mask
         return (rng.random(n_total) < self.rate) & allowed
+
+    def _draw_count_around(
+        self, allowed: np.ndarray, rng: np.random.Generator
+    ) -> np.ndarray:
+        """Place ``count`` events in the allowed periods, ``min_gap`` apart.
+
+        Counts how many placements each choice leaves open and picks in that
+        proportion, so every valid placement is equally likely, also when
+        they are a tight fit.
+        """
+        first, last = self.between or (0, len(allowed) - 1)
+        last = min(last, len(allowed) - 1)
+        k, gap = self.count, self.min_gap
+        # ways[i][j]: how to place j events in periods i..last.
+        ways = [[1] + [0] * k for _ in range(last + 1 + gap)]
+        for i in range(last, first - 1, -1):
+            for j in range(1, k + 1):
+                ways[i][j] = ways[i + 1][j] + (ways[i + gap][j - 1] if allowed[i] else 0)
+        if k and (first > last or not ways[first][k]):
+            raise ValueError(
+                f"{k} events at least {gap} periods apart, and as far from "
+                f"the periods in 'at', don't fit in periods {first}..{last}."
+            )
+        mask = np.zeros(len(allowed), dtype=bool)
+        i, left = first, k
+        while left:
+            if allowed[i] and rng.random() < ways[i + gap][left - 1] / ways[i][left]:
+                mask[i] = True
+                left -= 1
+                i += gap
+            else:
+                i += 1
+        return mask
 
     def _draw_count_in(
         self, allowed: np.ndarray, rng: np.random.Generator
@@ -455,6 +496,7 @@ class EventEffectSpec(BaseModel):
         values: np.ndarray,
         mask: np.ndarray,
         rng: "np.random.Generator | None" = None,
+        skip: int | None = None,
     ) -> np.ndarray:
         """Apply this effect wherever the event fires.
 
@@ -463,6 +505,8 @@ class EventEffectSpec(BaseModel):
             mask: Boolean mask of the periods the event fires in.
             rng: Seeded generator, needed only when the effect is a range —
                 each firing then gets its own strength.
+            skip: Leave out the firing in this period. It is still drawn for,
+                so the other firings keep their own strength and delay.
 
         Returns:
             A copy of values with the effect applied at the masked periods.
@@ -474,6 +518,8 @@ class EventEffectSpec(BaseModel):
         at, strength = self.landings(mask, rng)
         strength = np.broadcast_to(strength, at.shape).astype(float)
         inside = at < len(out)
+        if skip is not None:
+            inside &= np.flatnonzero(mask) != skip
         # .at, not fancy assignment: two events delayed into the same period
         # must both count.
         if self.multiplier is not None:
@@ -1394,6 +1440,42 @@ def _transform_lag(transforms: "list[TransformSpec]") -> int:
     return extra
 
 
+def _effect_delays(config: "ScenarioConfig", event: str) -> set[int]:
+    """Every delay, in periods, from an event to a count series it moves.
+
+    Follows the event through the series that react to it and everything that
+    depends on them. A control (weight 0, ratio 1) moves nothing, so it adds
+    no delay. Transforms other than the lag ones are taken as immediate.
+    """
+    by_name = {spec.name: spec for spec in config.series}
+    reached: dict[str, set[int]] = {}
+    for name in config.series_order():
+        spec = by_name[name]
+        delays: set[int] = set()
+        effect = spec.events.get(event)
+        if effect is not None and effect.add != 0 and effect.multiplier != 1:
+            wait = effect.delay or 0
+            delays |= (
+                set(range(int(wait.min), int(wait.max) + 1))
+                if isinstance(wait, RangeSpec) else {wait}
+            )
+        for dep in spec.depends_on:
+            if dep.weight == 0:
+                continue
+            lags = {dep.lag}
+            for tf in dep.transforms:
+                steps = [0]
+                if tf.name == "lag":
+                    steps = [int(tf.params.get("n", 0) or 0)]
+                elif tf.name == "distributed_lag":
+                    steps = [i for i, w in enumerate(tf.params.get("weights") or []) if w]
+                lags = {a + b for a in lags for b in steps}
+            delays |= {a + b for a in reached[dep.series] for b in lags}
+        # Nothing past the end of the series can matter.
+        reached[name] = {d for d in delays if d < config.n_total}
+    return {d for s in config.series if s.counts is not None for d in reached[s.name]}
+
+
 # Public functions last.
 def parse_config(data: dict) -> ScenarioConfig:
     """Validate a raw scenario dict into a ScenarioConfig.
@@ -1430,6 +1512,19 @@ def validate_scenario(config: ScenarioConfig) -> list[str]:
         "(decoy/confounder, or a mistake?)"]
     """
     warnings: list[str] = []
+
+    for name, probe in config.probes.items():
+        delays = _effect_delays(config, probe.event)
+        if delays and not any(1 <= d <= probe.horizon for d in delays):
+            shown = ", ".join(str(d) for d in sorted(delays))
+            warnings.append(
+                f"probe '{name}': '{probe.event}' reaches the case counts "
+                f"after {shown} periods, but the forecast covers 1 to "
+                f"{probe.horizon}. The truth will show no effect, as if "
+                f"nothing was planted. "
+                + ("Raise 'horizon'." if max(delays) > probe.horizon
+                   else "Give the effect a lag of at least 1.")
+            )
 
     # Orphan series may be an intentional decoy/confounder → warning only.
     used = {dep.series for spec in config.series for dep in spec.depends_on}

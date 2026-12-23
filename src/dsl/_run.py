@@ -11,6 +11,7 @@ import http.server
 import json
 import shutil
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
@@ -34,7 +35,11 @@ from dsl.core.pipeline.folds import evaluation_boundary, write_report
 from dsl.core.pipeline.metadata import write_metadata
 from dsl.core.pipeline.output import FULL_FILENAME, write_output
 from dsl.core.pipeline.plot import plot_dataset
-from dsl.core.pipeline.probe import write_probes
+from dsl.core.pipeline.probe import (
+    carry_answers,
+    lost_answers,
+    write_probes,
+)
 
 
 def _run_once(
@@ -45,7 +50,8 @@ def _run_once(
     config: ScenarioConfig | None = None,
     tick_every: int | None = None,
     report_dir: Path | None = None,
-    quiet_warnings: bool = False,
+    discard_answers: bool = False,
+    warned: set[str] | None = None,
 ) -> int:
     """Parse → generate → write (and optionally plot) one scenario.
 
@@ -61,6 +67,9 @@ def _run_once(
             parsed the file once per combination), to skip re-parsing
             ``scenario`` from disk.
         tick_every: Plot gridline spacing in periods. Defaults to one year.
+        discard_answers: Go ahead even if it deletes saved model answers.
+        warned: Warnings already printed for earlier runs of the same sweep,
+            which are not repeated. Added to here.
 
     Returns:
         Exit code: 0 on success, 1 if parsing/validation or generation fails.
@@ -84,13 +93,18 @@ def _run_once(
         print(f"error: {msg}", file=sys.stderr)
         return 1
 
-    # Non-fatal warnings: inform and proceed.
-    if not quiet_warnings:
-        # A sweep varies scalar values, not the scenario's shape, so these
-        # would otherwise repeat identically N times and bury the per-run
-        # output.
-        for warning in validate_scenario(config):
-            print(f"warning: {warning}", file=sys.stderr)
+    # Non-fatal warnings: inform and proceed. A sweep says each one once, and
+    # names the run when it was not already true of the first.
+    warned = set() if warned is None else warned
+    run_name = f"[{report_dir.name}] " if report_dir is not None and warned else ""
+
+    def warn(message: str) -> None:
+        if message not in warned:
+            warned.add(message)
+            print(f"warning: {run_name}{message}", file=sys.stderr)
+
+    for warning in validate_scenario(config):
+        warn(warning)
 
     # Generate, check the dataset rules, write. Generation can fail on input
     # the schema can't catch (a bad generator param, a malformed from_csv
@@ -104,7 +118,22 @@ def _run_once(
         for finding in check_dataset(
             df, [spec.name for spec in config.series if spec.counts]
         ):
-            print(f"warning: {finding}", file=sys.stderr)
+            warn(finding)
+        for name in _at_ceiling(config):
+            warn(
+                f"series '{name}' sits at its ceiling (max_rate) in most "
+                f"periods, so what drives it hardly shows. A weight is per "
+                f"unit of the parent: use a smaller one, 'effect', or "
+                f"'standardize: true'."
+            )
+
+        # Before anything is written: answers are hours of model runs.
+        if not discard_answers and lost_answers(out_dir):
+            with tempfile.TemporaryDirectory() as fresh:
+                write_probes(config, df, Path(fresh))
+                lost = lost_answers(out_dir, Path(fresh))
+            if lost:
+                raise ValueError(_would_lose(lost, out_dir))
 
         # Where to SAY the files went: a multi-run set writes into a
         # staging folder and swaps it in, so naming the real path would
@@ -134,7 +163,8 @@ def _run_once(
         # A/B datasets for each probe, after the main data so a probe that
         # cannot be built still leaves a complete dataset behind.
         for warning in write_probes(config, df, out_dir):
-            print(f"warning: {warning}", file=sys.stderr)
+            warn(warning)
+        _drop_scores(out_dir)
         print(f"Wrote {len(df)} rows to {shown}/")
 
         if plot:
@@ -178,6 +208,43 @@ def _run_once(
     return 0
 
 
+def _at_ceiling(config: ScenarioConfig) -> list[str]:
+    """Count series whose expected count is near max_rate in most periods."""
+    truth = run_engine(config, expected=True)
+    return [
+        spec.name
+        for spec in config.series
+        if spec.counts is not None
+        and (
+            truth[spec.name] > 0.95 * spec.counts.max_rate * truth["population"]
+        ).mean() > 0.5
+    ]
+
+
+# What tools/chap_probe.py writes beside the data: scores worked out from the
+# saved answers, which running it again rebuilds in seconds.
+_SCORE_NAMES = frozenset({"probe_results.csv", "probe_summary.csv"})
+
+
+def _drop_scores(out_dir: Path) -> None:
+    """Remove scores that describe the data that was here before."""
+    old = [out_dir / name for name in _SCORE_NAMES if (out_dir / name).exists()]
+    for path in old:
+        path.unlink()
+    if old:
+        print("Removed the old probe scores; run chap_probe.py again to rebuild them.")
+
+
+def _would_lose(lost: list[Path], out_dir: Path) -> str:
+    """Say which saved answers a run would delete, and what to do instead."""
+    return (
+        f"{out_dir}/ holds {len(lost)} saved model answers to probes this "
+        f"run would change or remove, so nothing was written.\n"
+        f"       Point -o at a new folder to keep them, or add "
+        f"--discard-answers to delete them."
+    )
+
+
 # Where a multi-run set is built before being swapped in. Left behind
 # only by a run killed mid-write, and cleared by the next one.
 _STAGING_NAME = ".partial"
@@ -191,7 +258,7 @@ _PLOT_NAMES = frozenset(f"plot.{ext}" for ext in (*_PLOT_FORMATS, "json"))
 # there belongs to the user, so the set cleanup must not touch it.
 _RUN_OUTPUT_NAMES = frozenset(
     {"simulated_data.csv", "metadata.json", "folds", "probes"}
-) | _PLOT_NAMES
+) | _PLOT_NAMES | _SCORE_NAMES
 
 # Written at the root of a sweep's output folder, which is what marks that
 # folder as one this tool built as a set — see _foreign_entries.
@@ -328,17 +395,25 @@ def _run_set(
         shutil.rmtree(staging)
     staging.mkdir(parents=True)
     try:
-        for i, (label, config, _) in enumerate(runs):
+        warned: set[str] = set()
+        for label, config, _ in runs:
             code = _run_once(
                 args.scenario, staging / label, args.plot,
                 args.plot_format,
                 config=config,
                 tick_every=getattr(args, "plot_ticks", None),
                 report_dir=out_dir / label,
-                quiet_warnings=i > 0,
+                warned=warned,
             )
             if code != 0:
                 return code
+
+        lost = [] if args.discard_answers else lost_answers(out_dir, staging)
+        if lost:
+            print(f"error: {_would_lose(lost, out_dir)}", file=sys.stderr)
+            return 1
+        carry_answers(out_dir, staging)
+        _drop_scores(out_dir)
 
         # A complete set exists, so the old one can go. Everything here is
         # output this tool wrote — the foreign check above already refused
@@ -490,6 +565,7 @@ def _watch_loop(
     plot: bool,
     plot_format: str,
     tick_every: int | None = None,
+    discard_answers: bool = False,
 ) -> int:
     """Re-run ``scenario`` whenever its file is saved, until interrupted.
 
@@ -502,6 +578,7 @@ def _watch_loop(
         plot: Whether to also write (and, if html, serve) a plot.
         plot_format: Plot file format (e.g. "html", "png").
         tick_every: Plot gridline spacing in periods. Defaults to one year.
+        discard_answers: Go ahead even if it deletes saved model answers.
 
     Returns:
         Exit code: 0 (Ctrl-C is the normal way to stop watching).
@@ -534,7 +611,8 @@ def _watch_loop(
             if (
                 changed
                 and _run_once(
-                    scenario, out_dir, plot, plot_format, tick_every=tick_every
+                    scenario, out_dir, plot, plot_format,
+                    tick_every=tick_every, discard_answers=discard_answers,
                 ) == 0
                 and serve
             ):

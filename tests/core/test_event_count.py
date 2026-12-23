@@ -263,3 +263,16 @@ def test_two_ratio_sweeps_are_named_by_what_they_belong_to():
     data["series"][1]["events"] = {"topp": {"ratio": {"sweep": [1, 3]}}}
     labels = {label for label, _, _ in expand_sweeps(data)}
     assert any("topp_ratio" in x and "rainfall_ratio" in x for x in labels), labels
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_drawn_events_keep_their_gap_to_the_listed_ones(seed):
+    fired = np.flatnonzero(_mask(seed, count=4, min_gap=6, between=(6, 60), at=[30]))
+    assert len(fired) == 5 and 30 in fired and np.diff(fired).min() >= 6
+
+
+def test_a_listed_event_can_leave_exactly_one_placement():
+    fired = _mask(count=2, min_gap=5, between=(0, 10), at=[5])
+    assert list(np.flatnonzero(fired)) == [0, 5, 10]
+    with pytest.raises(ValueError, match="don't fit"):
+        _mask(count=3, min_gap=5, between=(0, 10), at=[5])

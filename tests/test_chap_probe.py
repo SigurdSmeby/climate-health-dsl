@@ -1,7 +1,11 @@
 """How tools/chap_probe.py scores a model's answers against the planted truth."""
+import json
+
 import pandas as pd
 import pytest
+import yaml
 
+from tools import chap_probe
 from tools.chap_probe import summarise
 
 
@@ -40,3 +44,94 @@ def test_a_spread_effect_is_scored_over_the_whole_window():
     """Seeing two of four equal months is half the effect, whichever is largest."""
     row = summarise(_answer("d", [1.25, 1.25, 1, 1], [1.25, 1.25, 1.25001, 1.25])).iloc[0]
     assert row.capture == pytest.approx(50, abs=0.1)
+
+
+# --- Which saved answers may be reused. ------------------------------------
+
+@pytest.fixture
+def folder(tmp_path, monkeypatch):
+    """One probe, two models, and a stand-in for CHAP that records its calls."""
+    probe = tmp_path / "data/probes/t"
+    for world in "AB":
+        (probe / world).mkdir(parents=True)
+        (probe / world / "data.csv").write_text(f"time_period,location\n{world},a\n")
+    (probe / "probe.json").write_text(json.dumps(
+        {"horizon": 2, "truth": {"cases": {"a": {"A": [1, 3], "B": [1, 1]}}}}))
+    calls = []
+
+    def forecast(model, csv, drop, horizon, work):
+        work.mkdir(parents=True)
+        calls.append(model["path"])
+        if "bad" in model["path"]:
+            raise RuntimeError("no")
+        return {"a": [1.0, 3.0] if csv.parent.name == "A" else [1.0, 1.0]}
+
+    def run_all(jobs, par):
+        return sum(chap_probe._safe(job)[2].startswith("FAILED") for job in jobs)
+
+    monkeypatch.setattr(chap_probe, "forecast", forecast)
+    monkeypatch.setattr(chap_probe, "run_all", run_all)
+    monkeypatch.setattr(chap_probe.shutil, "which", lambda name: name)
+    monkeypatch.setattr(chap_probe, "_output", lambda *command: None)
+    for name in ("one", "two", "bad"):
+        (tmp_path / name).mkdir()
+
+    def ask(only="one", lags=3):
+        models = {n: {"path": str(tmp_path / n), "config": {"n_lags": lags}}
+                  for n in ("one", "two", "bad")}
+        (tmp_path / "models.yaml").write_text(yaml.safe_dump(models))
+        monkeypatch.setattr("sys.argv", ["chap_probe", str(tmp_path / "data"), "--models",
+                                         str(tmp_path / "models.yaml"), "--only", only])
+        calls.clear()
+        chap_probe.main()
+        return len(calls), pd.read_csv(tmp_path / "data/probe_summary.csv").model.tolist()
+
+    ask.probe = probe
+    return ask
+
+
+def test_an_answer_is_reused_until_settings_or_data_change(folder, capsys):
+    assert folder()[0] == 2                 # A and B
+    assert folder()[0] == 0                 # nothing changed
+    assert folder(lags=6)[0] == 2
+    assert "config changed" in capsys.readouterr().out
+    (folder.probe / "A/data.csv").write_text("time_period,location\nnew,a\n")
+    assert folder(lags=6)[0] == 2
+
+
+def test_an_answer_says_what_made_it(folder):
+    folder()
+    made = json.loads((folder.probe / "results/one.json").read_text())["made_with"]
+    assert made["config"] == {"n_lags": 3} and {"model_code", "chap", "data"} <= set(made)
+
+
+def test_only_keeps_the_other_models_in_the_summary(folder):
+    folder("one")
+    assert folder("two")[1] == ["one", "two"]
+    # ...unless their settings have changed since: that row would be a lie.
+    assert folder("two", lags=6)[1] == ["two"]
+
+
+def test_an_old_answer_without_provenance_is_still_used(folder, capsys):
+    (folder.probe / "results").mkdir()
+    (folder.probe / "results/one.json").write_text(
+        json.dumps({"A": {"a": [1, 3]}, "B": {"a": [1, 1]}}))
+    assert folder()[0] == 0 and "do not say what made them" in capsys.readouterr().out
+
+
+def test_finishing_leaves_another_models_work_alone(folder):
+    busy = folder.probe / "work/two"
+    busy.mkdir(parents=True)
+    folder("one")
+    assert busy.exists() and not (folder.probe / "work/one").exists()
+
+
+def test_no_answers_at_all_is_a_message_not_a_traceback(folder):
+    with pytest.raises(SystemExit, match="no model gave an answer"):
+        folder("bad")
+
+
+def test_a_wrong_model_path_stops_before_any_run(folder, tmp_path):
+    (tmp_path / "one").rmdir()
+    with pytest.raises(SystemExit, match="no model at this path"):
+        folder("one")
