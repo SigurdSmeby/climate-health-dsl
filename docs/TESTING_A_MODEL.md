@@ -165,20 +165,39 @@ has the forecast month by month.
 
 ## What to test next
 
-Change one thing at a time, and keep the control.
+Four tests are ready to copy. Each has a control, repeats, and a note on how to
+read the answer:
 
-| Question | Change |
+| Template | Question |
 |---|---|
-| How weak an effect can it find? | `ratio: { sweep: [1.0, 1.2, 1.5, 2.0, 3.0] }` |
-| How many storms does it need? | `count: { sweep: [1, 2, 4, 8] }` |
-| How much noise can it take? | `overdispersion: { sweep: [100, 10, 3] }` (smaller is noisier) |
-| Does a longer delay break it? | `lag: { sweep: [2, 3, 4, 5] }` |
-| Does it confuse rain with season? | Add a yearly event on `disease_cases` that rain does not cause |
-| Does it use a column that does nothing? | Add a series with its own storms that disease does not depend on, and probe that |
+| `effect` | How weak an effect can the model find? |
+| `delay` | Can it handle a longer delay? |
+| `season` | Does it confuse rain with the season? |
+| `decoy` | Does it react to a column that does nothing? |
 
-When you sweep `lag`, the planted runs peak in different months, but every
-control is read at just one of them. Check the controls month by month in
-`probe_results.csv`.
+```bash
+dsl new --template season          # writes season.yaml
+dsl check season.yaml
+dsl test season.yaml --models models.yaml
+```
+
+To run one with a small change, write only the change. This is the `effect` test
+with noisier cases and 20 repeats:
+
+```yaml
+preset: effect
+seed: { sweep: { to: 19 } }
+series:
+  - name: disease_cases
+    counts: { overdispersion: 3 }       # smaller is noisier
+```
+
+That is best when several tests should share the same setup, since the file
+shows exactly what differs. Copy the template when you want to change a lot.
+
+Other things to sweep: `count: { sweep: [1, 2, 4, 8] }` for how many storms the
+model needs, and `overdispersion: { sweep: [100, 10, 3] }` for how much noise it
+can take. Change one thing at a time, and keep the control.
 
 If the model misses an effect, check its settings before blaming it. A model
 that looks 3 months back cannot see a delay of 5.

@@ -8,8 +8,9 @@ scenario did not mention, so lists of named entries merge per entry.
 import pytest
 import yaml
 
-from dsl._presets import PRESET_KEY, available, merge, resolve_preset
-from dsl._scenario import _load_and_parse
+from dsl._presets import PRESET_KEY, PRESETS_DIR, available, merge, resolve_preset
+from dsl._scenario import _load_scenario_dict, _parse_dict
+from dsl._sweep import expand_sweeps
 from dsl.cli import main
 from dsl.core.pipeline.engine import run
 
@@ -260,7 +261,8 @@ def test_every_bundled_preset_runs_on_its_own(tmp_path):
         path = tmp_path / f"{name}.yaml"
         path.write_text(f"preset: {name}\n")
         assert main(["run", str(path), "-o", str(tmp_path / name)]) == 0, name
-        assert (tmp_path / name / "simulated_data.csv").is_file()
+        # Beside metadata.json, or one level down for a preset with a sweep.
+        assert list((tmp_path / name).glob("**/simulated_data.csv")), name
 
 
 def test_a_list_mixing_scalars_and_mappings_is_replaced():
@@ -312,8 +314,8 @@ def test_overriding_one_location_keeps_the_others(tmp_path):
 # --- The bundled set. -------------------------------------------------------
 
 
-def test_the_bundled_presets_are_the_documented_three():
-    assert available() == ["climate", "evaluation", "minimal"]
+def test_the_bundled_presets_are_the_documented_ones():
+    assert available() == sorted(["climate", "evaluation", "minimal", *TESTS])
 
 
 def test_the_minimal_preset_is_a_one_line_scenario(tmp_path):
@@ -379,7 +381,36 @@ def test_the_evaluation_preset_follows_the_fold_count(tmp_path, k):
 def test_a_bundled_scenario_is_not_stuck_at_its_ceiling(path):
     """A raw weight on rainfall in mm pushes every period to max_rate: the
     run succeeds, but the season and the lag it plants are gone."""
-    config = _load_and_parse(path)
-    df = run(config, expected=True)
-    ceiling = config.series[-1].counts.max_rate * df.population
-    assert (df.disease_cases > 0.95 * ceiling).mean() < 0.5
+    for _, variant, _ in expand_sweeps(_load_scenario_dict(path)):
+        config = _parse_dict(variant)
+        df = run(config, expected=True)
+        ceiling = config.series[-1].counts.max_rate * df.population
+        assert (df.disease_cases > 0.95 * ceiling).mean() < 0.5
+
+
+TESTS = ("effect", "delay", "season", "decoy")
+
+
+@pytest.mark.parametrize("name", TESTS)
+def test_a_test_template_has_a_control_and_no_warnings(tmp_path, monkeypatch, capsys, name):
+    monkeypatch.chdir(tmp_path)
+    assert main(["new", "--template", name]) == 0
+    assert f"dsl test {name}.yaml" in (tmp_path / f"{name}.yaml").read_text()
+    capsys.readouterr()
+    assert main(["check", f"{name}.yaml"]) == 0
+    said = capsys.readouterr()
+    assert "no effect (control)" in said.out and "3.0" in said.out
+    assert said.err == ""
+
+
+def test_the_commented_lines_in_the_season_template_work(tmp_path):
+    text = (PRESETS_DIR / "season.yaml").read_text().replace("#  odd_rain", "  odd_rain")
+    (tmp_path / "s.yaml").write_text(text.replace("#      odd_rain", "      odd_rain"))
+    assert main(["check", str(tmp_path / "s.yaml")]) == 0
+
+
+def test_a_test_can_be_a_preset_with_one_thing_changed(tmp_path, capsys):
+    path = tmp_path / "noisy.yaml"
+    path.write_text("preset: effect\nseries:\n  - name: disease_cases\n    counts: { overdispersion: 3 }\n")
+    assert main(["check", str(path)]) == 0
+    assert "50 datasets" in capsys.readouterr().out

@@ -47,6 +47,16 @@ def test_a_spread_effect_is_scored_over_the_whole_window():
     assert row.capture == pytest.approx(50, abs=0.1)
 
 
+
+def test_with_the_lag_swept_a_control_is_read_at_its_own_lag():
+    s = summarise(pd.concat([
+        _answer("p1", [3, 1, 1], [3, 1, 1]).assign(lag=1, ratio=3.0),
+        _answer("p3", [1, 1, 3], [1, 1, 3]).assign(lag=3, ratio=3.0),
+        _answer("c1", [1, 1, 1], [1, 1, 1]).assign(lag=1, ratio=1.0),
+        _answer("c3", [1, 1, 2], [1, 1, 1]).assign(lag=3, ratio=1.0)]))
+    assert dict(zip(s.dataset, s.horizon)) == {"p1": 1, "p3": 3, "c1": 1, "c3": 3}
+
+
 # --- Which saved answers may be reused. ------------------------------------
 
 @pytest.fixture

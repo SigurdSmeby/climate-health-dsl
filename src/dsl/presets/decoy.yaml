@@ -1,0 +1,45 @@
+# Does the model react to a column that does nothing?
+#
+# Rain always gives 3x cases. Humidity has its own jumps, and gives nothing or
+# 3x. The test takes away a jump in humidity.
+#
+#   dsl check <this file>                         what is planted, writes nothing
+#   dsl test <this file> --models models.yaml     ask the model
+#
+# The model must be given the humidity column, so its config in models.yaml needs
+#   additional_continuous_covariates: [humidity]
+#
+# How to read it: with ratio 1.0 humidity is a decoy, and the model should say
+# 1x. The row with 3.0 checks the test itself: if the model says 1x there too,
+# it never looked at humidity, and the decoy row proves nothing.
+
+period: monthly
+n_total: 126                                 # 10.5 years
+start_period: 2009-07
+seed: { sweep: { from: 0, to: 9 } }          # 10 repeats; use 20 or more in a thesis
+locations: { loc1: { population: 100000 } }
+
+events:
+  storm: { count: 4, min_gap: 6, between: [6, 113] }
+  # Drawn on its own, so it follows the storms only by chance.
+  humid_spell: { count: 4, min_gap: 6, between: [6, 113], at: [119] }
+
+series:
+  - name: rainfall
+    unit: mm
+    generate: flat
+    params: { level: 0, noise: 1, clamp_min: 0 }
+    events: { storm: { add: 100 } }
+  - name: humidity
+    unit: "% above normal"
+    generate: flat
+    params: { level: 0, noise: 1 }
+    events: { humid_spell: { add: 30 } }
+  - name: disease_cases
+    counts: { median_rate: 0.01, max_rate: 0.3, distribution: negative_binomial, overdispersion: 10 }
+    depends_on:
+      - { series: rainfall, lag: 3, effect: { ratio: 3, per: 100 } }
+      - { series: humidity, lag: 3, effect: { ratio: { sweep: [1.0, 3.0] }, per: 30 } }
+
+probes:
+  humid_spell: { event: humid_spell, at: 119, horizon: 6 }

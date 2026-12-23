@@ -1,0 +1,36 @@
+# Can the model handle a longer delay?
+#
+# The same strong effect (3x), but it arrives 1, 3 or 5 months after the storm.
+#
+#   dsl check <this file>                         what is planted, writes nothing
+#   dsl test <this file> --models models.yaml     ask the model
+#
+# How to read it: if the model finds lag 1 and 3 but says 1x at lag 5, look at
+# its settings first. A model that looks 3 months back cannot see 5.
+
+period: monthly
+n_total: 126                                 # 10.5 years
+start_period: 2009-07
+seed: { sweep: { from: 0, to: 9 } }          # 10 repeats; use 20 or more in a thesis
+locations: { loc1: { population: 100000 } }
+
+events:
+  # 4 storms at random in the training years, and the test storm in period 119.
+  storm: { count: 4, min_gap: 6, between: [6, 113], at: [119] }
+
+series:
+  - name: rainfall
+    unit: mm
+    generate: flat
+    params: { level: 0, noise: 1, clamp_min: 0 }   # dry between the storms
+    events: { storm: { add: 100 } }                # each storm is 100 mm
+  - name: disease_cases
+    counts: { median_rate: 0.01, max_rate: 0.3, distribution: negative_binomial, overdispersion: 10 }
+    depends_on:
+      - series: rainfall
+        lag: { sweep: [1, 3, 5] }                  # months from rain to cases
+        effect: { ratio: { sweep: [1.0, 3.0] }, per: 100 }   # 1.0 is the control
+
+probes:
+  # `horizon` must be at least the longest lag, or the effect lands after it.
+  storm: { event: storm, at: 119, horizon: 6 }

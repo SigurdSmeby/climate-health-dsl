@@ -236,7 +236,9 @@ def summarise(long: pd.DataFrame, score_at: int | None = None) -> pd.DataFrame:
 
     A flat truth has no horizon of its own. Reading it at horizon 1 hid false
     effects, since a model puts them at the lag it learned; so a control
-    borrows the horizon of the planted runs of the same probe and series.
+    borrows the horizon of the planted runs of the same probe and series, and
+    among them those swept to the most similar settings: with `lag` swept, a
+    control at lag 5 is read where the effect at lag 5 lands.
 
     Args:
         long: One row per horizon, from ``collect``.
@@ -249,19 +251,28 @@ def summarise(long: pd.DataFrame, score_at: int | None = None) -> pd.DataFrame:
             ("horizon", "forecast_A", "forecast_B", "truth_A", "truth_B", "log_reported", "log_truth")]
     groups = [(dict(zip(keys, key)), g.set_index("horizon"))
               for key, g in long.groupby(keys, dropna=False, sort=False)]
-    # Where each planted answer's truth moves most, and per probe the most
-    # common such horizon.
+    swept = [k for k in keys if k not in ("dataset", "seed", "probe", "model", "series", "location")]
+    # Where each planted answer's truth moves most, and how often per setting.
     peaks, usual = [], {}
     for row, g in groups:
         size = g.log_truth.abs()
         peak = int(size.idxmax()) if size.max() > 0.01 else None
         peaks.append(peak)
         if peak is not None:
-            usual.setdefault((row["probe"], row["series"]), []).append(peak)
+            settings = usual.setdefault((row["probe"], row["series"]), {})
+            settings.setdefault(tuple(row[k] for k in swept), []).append(peak)
+
+    def borrow(row: dict) -> int | None:
+        settings = usual.get((row["probe"], row["series"]))
+        if not settings:
+            return None
+        alike = {s: sum(row[k] == v for k, v in zip(swept, s)) for s in settings}
+        closest = [h for s, found in settings.items() if alike[s] == max(alike.values()) for h in found]
+        return max(sorted(set(closest)), key=closest.count)
+
     out = []
     for (row, g), peak in zip(groups, peaks):
-        borrowed = usual.get((row["probe"], row["series"]))
-        at = score_at or peak or (max(sorted(set(borrowed)), key=borrowed.count) if borrowed else None)
+        at = score_at or peak or borrow(row)
         seen = at in g.index   # False too for a model that forecasts fewer months
         lt, lr = g.log_truth, g.log_reported
         out.append({**row, "horizon": at if seen else np.nan,

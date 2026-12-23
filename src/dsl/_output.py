@@ -8,6 +8,8 @@ import os
 import sys
 from pathlib import Path
 
+from dsl._presets import PRESETS_DIR
+
 # The starter scenario `dsl new` writes for the user to edit. Two climate
 # drivers, a counted disease and a split, so a first run produces everything
 # the tool makes — commented so the file itself teaches, with pointers to the
@@ -194,12 +196,14 @@ def _numbered_dir_suffix(entry: Path, prefix: str) -> int | None:
     return int(suffix) if suffix.isdecimal() else None
 
 
-def _write_starter(path: Path, force: bool) -> int:
+def _write_starter(path: Path, force: bool, template: str | None = None) -> int:
     """Write the starter scenario to ``path``. Refuse to clobber unless forced.
 
     Args:
         path: Where to write the starter scenario.
         force: If True, overwrite an existing file at path.
+        template: A bundled preset to copy, comments and all, instead of the
+            starter.
 
     Returns:
         Exit code: 0 on success, 1 if path exists and force is False.
@@ -210,6 +214,11 @@ def _write_starter(path: Path, force: bool) -> int:
             file=sys.stderr,
         )
         return 1
+    if template is not None:
+        text = (PRESETS_DIR / f"{template}.yaml").read_text(encoding="utf-8")
+        path.write_text(text.replace("<this file>", str(path)), encoding="utf-8")
+        print(f"Wrote {path}, a copy of the '{template}' preset. See what it makes with:\n  dsl check {path}")
+        return 0
     path.write_text(STARTER_TEMPLATE)
     print(
         f"Wrote a starter scenario to {path}. Run it live with:\n"

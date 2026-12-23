@@ -106,8 +106,16 @@ def main(argv: list[str] | None = None) -> int:
     new_parser.add_argument(
         "path",
         nargs="?",
-        default="scenario.yaml",
-        help="where to write the starter file (default: scenario.yaml)",
+        help="where to write the file (default: scenario.yaml, or <template>.yaml)",
+    )
+    new_parser.add_argument(
+        "-t",
+        "--template",
+        choices=available(),
+        help=(
+            "copy a preset instead of the starter. effect, delay, season and "
+            "decoy are tests to ask a CHAP model with `dsl test`"
+        ),
     )
     new_parser.add_argument(
         "-f",
@@ -205,7 +213,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "new":
-        return _write_starter(Path(args.path), args.force)
+        path = args.path or f"{args.template or 'scenario'}.yaml"
+        return _write_starter(Path(path), args.force, args.template)
 
     if args.command == "list":
         return _list_blocks()
