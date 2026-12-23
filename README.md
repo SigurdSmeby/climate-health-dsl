@@ -65,6 +65,7 @@ Sweep `seed:` instead to vary only the draw.
 ## Learn more
 
 - **[Tutorial](docs/TUTORIAL.md)** — write and read your first scenario. Start here.
+- **[Testing a CHAP model](docs/TESTING_A_MODEL.md)** — ask a model what it learned, and score the answer.
 - **[Reference](docs/REFERENCE.md)** — every field, generator, transform and emitter.
 - **[Concepts](docs/CONCEPTS.md)** — how the disease signal is built, and why.
 - **[How-to](docs/HOW_TO.md)** — extend the DSL with a new building block.
