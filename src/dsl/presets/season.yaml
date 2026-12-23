@@ -1,0 +1,45 @@
+# Does the model confuse rain with the season?
+#
+# It rains every June. In some datasets the rain gives 3x cases in September, in
+# some the season does, in some both or neither. In training the two look the
+# same. The test is rain in December: does the model expect cases in March?
+#
+#   dsl check <this file>                         what is planted, writes nothing
+#   dsl test <this file> --models models.yaml     ask the model
+#
+# How to read it: the row with september_peak_ratio 3 and rainfall_ratio 1. The
+# season does everything there, so the model should say 1x. If it says 2x or 3x,
+# it credits the rain with what the season did.
+
+period: monthly
+n_total: 126                                 # 10.5 years
+start_period: 2010-01                        # so that period 119 is a December
+seed: { sweep: { from: 0, to: 9 } }          # 10 repeats; use 20 or more in a thesis
+locations: { loc1: { population: 100000 } }
+
+events:
+  june_rain: { rate: 1, months: [6] }        # every June
+  september_peak: { rate: 1, months: [9] }   # every September
+  december_rain: { at: [119] }               # the test, 2019-12
+  # Rain out of season is what lets a model tell the two apart. Uncomment this
+  # and its line under rainfall to see how much it takes.
+#  odd_rain: { count: { sweep: [0, 2, 6] }, months: [10, 11, 1, 2], min_gap: 6, between: [6, 113] }
+
+series:
+  - name: rainfall
+    unit: mm
+    generate: flat
+    params: { level: 0, noise: 1, clamp_min: 0 }   # dry otherwise
+    events:
+      june_rain: { add: 100 }
+      december_rain: { add: 100 }
+#      odd_rain: { add: 100 }
+  - name: disease_cases
+    counts: { median_rate: 0.01, max_rate: 0.3, distribution: negative_binomial, overdispersion: 10 }
+    events:
+      september_peak: { ratio: { sweep: [1.0, 3.0] } }     # what the season does
+    depends_on:
+      - { series: rainfall, lag: 3, effect: { ratio: { sweep: [1.0, 3.0] }, per: 100 } }   # what rain does
+
+probes:
+  rain: { event: december_rain, at: 119, horizon: 6 }

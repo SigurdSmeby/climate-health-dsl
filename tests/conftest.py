@@ -38,8 +38,8 @@ def scenario_dict(**overrides) -> dict:
                 "name": "disease_cases",
                 "counts": {},
                 "depends_on": [
-                    {"series": "rainfall", "lag": 3, "weight": 2.0},
-                    {"series": "mean_temperature", "lag": 3, "weight": 1.0},
+                    {"series": "rainfall", "lag": 3, "weight": 2.0, "standardize": True},
+                    {"series": "mean_temperature", "lag": 3, "weight": 1.0, "standardize": True},
                 ],
             },
         ],

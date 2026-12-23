@@ -38,7 +38,8 @@ def test_metadata_records_the_ground_truth():
     disease = next(sp for sp in scenario["series"] if sp.get("counts"))
     deps = disease["depends_on"]
     assert deps[0] == {
-        "series": "rainfall", "lag": 2, "weight": 1.5, "transforms": [],
+        "series": "rainfall", "lag": 2, "weight": 1.5, "standardize": False,
+        "effect": None, "transforms": [],
     }
     assert scenario["locations"]["oslo"]["population"] == 1000
 

@@ -30,6 +30,10 @@ uv run dsl run examples/minimal.yaml            # or run a bundled example
 the run byte-for-byte. Add `--watch` to re-run on every save with a
 live-reloading plot. `dsl list` shows the available building blocks.
 
+`dsl check` shows what a scenario plants without writing anything, and
+`dsl test` generates the data, asks your CHAP models about it and prints the
+scores: see [Testing a CHAP model](docs/TESTING_A_MODEL.md).
+
 ### Start from a preset
 
 A whole scenario you did not have to write. `preset:` loads one and your file
@@ -54,6 +58,7 @@ depends_on:
   - series: rainfall
     lag: { sweep: [1, 2, 3] }
     weight: { sweep: { from: 0.2, to: 1.0, step: 0.2 } }
+    standardize: true
 ```
 
 Fifteen datasets in `out/study/lag_1__weight_0p2/`, …, each reproducible, plus
@@ -64,6 +69,7 @@ Sweep `seed:` instead to vary only the draw.
 ## Learn more
 
 - **[Tutorial](docs/TUTORIAL.md)** — write and read your first scenario. Start here.
+- **[Testing a CHAP model](docs/TESTING_A_MODEL.md)** — ask a model what it learned, and score the answer.
 - **[Reference](docs/REFERENCE.md)** — every field, generator, transform and emitter.
 - **[Concepts](docs/CONCEPTS.md)** — how the disease signal is built, and why.
 - **[How-to](docs/HOW_TO.md)** — extend the DSL with a new building block.

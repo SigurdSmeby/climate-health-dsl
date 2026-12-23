@@ -21,12 +21,12 @@ series:
     generate: seasonal_spike
   - name: soil_moisture              # no generator: its parents give it shape
     depends_on:
-      - { series: rainfall, lag: 1, weight: 1.0 }
-      - { series: temperature, lag: 1, weight: -0.4 }
+      - { series: rainfall, lag: 1, weight: 1.0, standardize: true }
+      - { series: temperature, lag: 1, weight: -0.4, standardize: true }
   - name: disease_cases
     counts: {}
     depends_on:
-      - { series: soil_moisture, lag: 2 }
+      - { series: soil_moisture, lag: 2, standardize: true }
 ```
 
 `soil_moisture` is a real column in the output. The chain you planted is
@@ -114,7 +114,8 @@ sum. In order:
 1. Start from the series' own generator, or flat 0 when it has only parents.
 2. For each `depends_on` entry: delay the parent by `lag` (causally — the
    warm-up becomes NaN, and values never wrap round from the end), apply any
-   `transforms`, standardize to a z-score, multiply by `weight`, add.
+   `transforms`, standardize to a z-score if `standardize: true`, multiply by
+   `weight`, add.
 3. Apply any `events` this series reacts to, before anything downstream reads it.
 4. If `autoregressive`, add an AR(1) process: `x[t] = phi·x[t-1] + noise`.
    Unlike a random walk it stays bounded, and `phi` is itself a ground truth a
@@ -126,9 +127,15 @@ sum. In order:
 7. Blank every period with no valid input — the lag warm-up, plus rows where a
    parent was itself missing — then apply `missing_rate` last.
 
-**Standardizing in step 2 is why weights are comparable.** Each driver becomes
-a z-score before its weight applies, so `weight: 2.0` means the same whether
-the driver is millimetres of rain or degrees of temperature.
+**`weight` is per unit of the parent unless you standardize.** By default
+`weight: 0.01` on rainfall means 0.01 on the logit scale per mm, the same
+whether the series holds one storm or twenty. `standardize: true` turns the
+parent into a z-score first, so `weight: 2.0` means the same for millimetres
+and degrees. Its price is that the scale is the whole series' spread: more or
+bigger events widen it, and each one then counts for less. With raw parents,
+`median_rate` is the rate where every parent is 0, so a parent that sits far
+from 0 (temperature around 25) moves the typical rate. Standardize it, or
+lower `median_rate` to match.
 
 **`max_rate` caps the rate, not each draw.** With `max_rate: 0.02` over a
 population of 1000 the expected count is 20 — but Poisson draws scatter around

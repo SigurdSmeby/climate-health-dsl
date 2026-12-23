@@ -206,7 +206,7 @@ def _owner(node: dict) -> str:
     return ""
 
 
-def _find(node: Any, path: tuple) -> list[tuple[tuple, str, list, str]]:
+def _find(node: Any, path: tuple, owner: str = "") -> list[tuple[tuple, str, list, str]]:
     """Every sweep in ``node``, depth-first in document order.
 
     Args:
@@ -216,10 +216,14 @@ def _find(node: Any, path: tuple) -> list[tuple[tuple, str, list, str]]:
     Returns:
         A list of (path, field_name, values, owner) — path being where to
         write the value back, field_name the key the sweep sat under, owner
-        what the enclosing dict calls itself (for disambiguation).
+        what the enclosing dict calls itself (for disambiguation): its own
+        name or series, else the nearest enclosing one, else the event it
+        belongs to, so a sweep inside ``effect:`` or an event's effect
+        still has a name.
     """
     found: list[tuple[tuple, str, list, str]] = []
     if isinstance(node, dict):
+        here = _owner(node) or owner
         for key, value in node.items():
             # A one-key {sweep: ...} dict is a sweep. The same key beside
             # others is a generator param that happens to be called sweep.
@@ -228,10 +232,13 @@ def _find(node: Any, path: tuple) -> list[tuple[tuple, str, list, str]]:
                     (*path, key),
                     str(key),
                     _values(value[SWEEP_KEY], str(key)),
-                    _owner(node),
+                    here,
                 ))
             else:
-                found += _find(value, (*path, key))
+                # Under `events:` each key names an event, the best name
+                # its contents have.
+                inner = str(key) if path and path[-1] == "events" else here
+                found += _find(value, (*path, key), inner)
     elif isinstance(node, list):
         for index, value in enumerate(node):
             # A sweep can be the element itself, not just a value inside
@@ -247,7 +254,7 @@ def _find(node: Any, path: tuple) -> list[tuple[tuple, str, list, str]]:
                     "",
                 ))
             else:
-                found += _find(value, (*path, index))
+                found += _find(value, (*path, index), owner)
     return found
 
 

@@ -8,6 +8,8 @@ import os
 import sys
 from pathlib import Path
 
+from dsl._presets import PRESETS_DIR
+
 # The starter scenario `dsl new` writes for the user to edit. Two climate
 # drivers, a counted disease and a split, so a first run produces everything
 # the tool makes — commented so the file itself teaches, with pointers to the
@@ -89,6 +91,8 @@ series:
       - series: rainfall
         lag: 2                # disease reacts 2 months after the rain
         weight: 1.5           # strength relative to the other drivers
+        standardize: true     # z-score the driver first, so weights compare
+                              # across units; leave it out and weight is per mm
         # Reshape a driver before it is weighted in — this one passes only
         # the rain above 20 mm, so light months stop contributing at all.
         # The threshold has to sit inside the driver's own range to bite.
@@ -97,13 +101,14 @@ series:
       - series: mean_temperature
         lag: 1
         weight: 1.0
+        standardize: true
 
   # Series can also drive each other. Drop the `#` to add a moisture store that
   # rain fills and heat drains, then point disease_cases at it instead — the
   # chain rain -> soil_moisture -> disease becomes its own column. It carries
   # no `unit:`: its parents are standardized before they are weighted in, so
   # it is an index with no physical scale — unlike rainfall, which is mm.
-#  - { name: soil_moisture, autoregressive: { phi: 0.85 }, depends_on: [{ series: rainfall, lag: 1, weight: 1.0 }, { series: mean_temperature, lag: 1, weight: -0.4 }] }
+#  - { name: soil_moisture, autoregressive: { phi: 0.85 }, depends_on: [{ series: rainfall, lag: 1, weight: 1.0, standardize: true }, { series: mean_temperature, lag: 1, weight: -0.4, standardize: true }] }
 """
 
 
@@ -191,12 +196,14 @@ def _numbered_dir_suffix(entry: Path, prefix: str) -> int | None:
     return int(suffix) if suffix.isdecimal() else None
 
 
-def _write_starter(path: Path, force: bool) -> int:
+def _write_starter(path: Path, force: bool, template: str | None = None) -> int:
     """Write the starter scenario to ``path``. Refuse to clobber unless forced.
 
     Args:
         path: Where to write the starter scenario.
         force: If True, overwrite an existing file at path.
+        template: A bundled preset to copy, comments and all, instead of the
+            starter.
 
     Returns:
         Exit code: 0 on success, 1 if path exists and force is False.
@@ -207,6 +214,11 @@ def _write_starter(path: Path, force: bool) -> int:
             file=sys.stderr,
         )
         return 1
+    if template is not None:
+        text = (PRESETS_DIR / f"{template}.yaml").read_text(encoding="utf-8")
+        path.write_text(text.replace("<this file>", str(path)), encoding="utf-8")
+        print(f"Wrote {path}, a copy of the '{template}' preset. See what it makes with:\n  dsl check {path}")
+        return 0
     path.write_text(STARTER_TEMPLATE)
     print(
         f"Wrote a starter scenario to {path}. Run it live with:\n"

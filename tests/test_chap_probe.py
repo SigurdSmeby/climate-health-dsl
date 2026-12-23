@@ -1,0 +1,157 @@
+"""How `dsl test` scores a model's answers against the planted truth."""
+import json
+
+import pandas as pd
+import pytest
+import yaml
+
+from dsl import _chap as chap_probe
+from dsl._chap import summarise, table
+from dsl.cli import main
+
+
+def _answer(dataset, reported, truth, probe="t"):
+    """One probe answered over len(truth) horizons, as `collect` returns it."""
+    return pd.DataFrame({
+        "dataset": dataset, "probe": probe, "model": "m", "series": "cases", "location": "a",
+        "horizon": range(1, len(truth) + 1),
+        "forecast_A": [100 * r for r in reported], "forecast_B": 100.0,
+        "truth_A": [100 * t for t in truth], "truth_B": 100.0})
+
+
+def test_a_control_is_read_where_the_planted_runs_are():
+    """A false effect at the lag must not hide behind a quiet first month."""
+    s = summarise(pd.concat([_answer("planted", [1, 1, 3], [1, 1, 3]),
+                             _answer("control", [1, 1, 2.5], [1, 1, 1])]))
+    control = s[s.dataset == "control"].iloc[0]
+    assert control.horizon == 3 and control.reported == pytest.approx(2.5)
+    assert pd.isna(control.capture)
+
+
+def test_a_control_with_nothing_to_borrow_is_blank_until_told():
+    # The planted run is another probe, so it says nothing about this one.
+    long = pd.concat([_answer("d", [1, 1, 2.5], [1, 1, 1]),
+                      _answer("d", [3, 1, 1], [3, 1, 1], probe="other")])
+    assert pd.isna(summarise(long).set_index("probe").reported["t"])
+    assert summarise(long, score_at=3).set_index("probe").reported["t"] == pytest.approx(2.5)
+
+
+def test_one_affected_month_scores_that_month():
+    row = summarise(_answer("d", [1.2, 1, 3 ** .5], [1, 1, 3])).iloc[0]
+    assert row.horizon == 3 and row.capture == pytest.approx(50)
+
+
+def test_a_spread_effect_is_scored_over_the_whole_window():
+    """Seeing two of four equal months is half the effect, whichever is largest."""
+    row = summarise(_answer("d", [1.25, 1.25, 1, 1], [1.25, 1.25, 1.25001, 1.25])).iloc[0]
+    assert row.capture == pytest.approx(50, abs=0.1)
+
+
+
+def test_with_the_lag_swept_a_control_is_read_at_its_own_lag():
+    s = summarise(pd.concat([
+        _answer("p1", [3, 1, 1], [3, 1, 1]).assign(lag=1, ratio=3.0),
+        _answer("p3", [1, 1, 3], [1, 1, 3]).assign(lag=3, ratio=3.0),
+        _answer("c1", [1, 1, 1], [1, 1, 1]).assign(lag=1, ratio=1.0),
+        _answer("c3", [1, 1, 2], [1, 1, 1]).assign(lag=3, ratio=1.0)]))
+    assert dict(zip(s.dataset, s.horizon)) == {"p1": 1, "p3": 3, "c1": 1, "c3": 3}
+
+
+# --- Which saved answers may be reused. ------------------------------------
+
+@pytest.fixture
+def folder(tmp_path, monkeypatch):
+    """One probe, two models, and a stand-in for CHAP that records its calls."""
+    probe = tmp_path / "data/probes/t"
+    for world in "AB":
+        (probe / world).mkdir(parents=True)
+        (probe / world / "data.csv").write_text(f"time_period,location\n{world},a\n")
+    (probe / "probe.json").write_text(json.dumps(
+        {"horizon": 2, "event": "e", "last_training_period": "A", "truth": {"cases": {"a": {"A": [1, 3], "B": [1, 1]}}}}))
+    calls = []
+
+    def forecast(model, csv, drop, horizon, work):
+        work.mkdir(parents=True)
+        calls.append(model["path"])
+        if "bad" in model["path"]:
+            raise RuntimeError("no")
+        return {"a": [1.0, 3.0] if csv.parent.name == "A" else [1.0, 1.0]}
+
+    def run_all(jobs, par):
+        return sum(chap_probe._safe(job)[2].startswith("FAILED") for job in jobs)
+
+    monkeypatch.setattr(chap_probe, "forecast", forecast)
+    monkeypatch.setattr(chap_probe, "run_all", run_all)
+    monkeypatch.setattr(chap_probe.shutil, "which", lambda name: name)
+    monkeypatch.setattr(chap_probe.importlib.util, "find_spec", lambda name: name)
+    monkeypatch.setattr(chap_probe, "_output", lambda *command: None)
+    for name in ("one", "two", "bad"):
+        (tmp_path / name).mkdir()
+
+    def ask(only="one", lags=3):
+        models = {n: {"path": str(tmp_path / n), "config": {"n_lags": lags}}
+                  for n in ("one", "two", "bad")}
+        (tmp_path / "models.yaml").write_text(yaml.safe_dump(models))
+        calls.clear()
+        assert main(["test", str(tmp_path / "data"), "--models",
+                     str(tmp_path / "models.yaml"), "--only", only]) == 0
+        return len(calls), pd.read_csv(tmp_path / "data/probe_summary.csv").model.tolist()
+
+    ask.probe = probe
+    return ask
+
+
+def test_an_answer_is_reused_until_settings_or_data_change(folder, capsys):
+    assert folder()[0] == 2                 # A and B
+    assert folder()[0] == 0                 # nothing changed
+    assert folder(lags=6)[0] == 2
+    assert "config changed" in capsys.readouterr().out
+    (folder.probe / "A/data.csv").write_text("time_period,location\nA,a\nnew,a\n")
+    assert folder(lags=6)[0] == 2
+
+
+def test_an_answer_says_what_made_it(folder):
+    folder()
+    made = json.loads((folder.probe / "results/one.json").read_text())["made_with"]
+    assert made["config"] == {"n_lags": 3} and {"model_code", "chap", "data"} <= set(made)
+
+
+def test_only_keeps_the_other_models_in_the_summary(folder):
+    folder("one")
+    assert folder("two")[1] == ["one", "two"]
+    # ...unless their settings have changed since: that row would be a lie.
+    assert folder("two", lags=6)[1] == ["two"]
+
+
+def test_an_old_answer_without_provenance_is_still_used(folder, capsys):
+    (folder.probe / "results").mkdir()
+    (folder.probe / "results/one.json").write_text(
+        json.dumps({"A": {"a": [1, 3]}, "B": {"a": [1, 1]}}))
+    assert folder()[0] == 0 and "do not say what made them" in capsys.readouterr().out
+
+
+def test_finishing_leaves_another_models_work_alone(folder):
+    busy = folder.probe / "work/two"
+    busy.mkdir(parents=True)
+    folder("one")
+    assert busy.exists() and not (folder.probe / "work/one").exists()
+
+
+def test_no_answers_at_all_is_a_message_not_a_traceback(folder):
+    with pytest.raises(SystemExit, match="no model gave an answer"):
+        folder("bad")
+
+
+def test_a_wrong_model_path_stops_before_any_run(folder, tmp_path):
+    (tmp_path / "one").rmdir()
+    with pytest.raises(SystemExit, match="no model at this path"):
+        folder("one")
+
+
+def test_the_table_marks_controls_and_counts_only_planted_answers():
+    s = summarise(pd.concat([_answer("p1", [1, 3], [1, 3]).assign(ratio=3.0, seed=1),
+                             _answer("p2", [1, 1], [1, 3]).assign(ratio=3.0, seed=2),
+                             _answer("c1", [1, 2], [1, 1]).assign(ratio=1.0, seed=1)]))
+    control, planted = table(s).splitlines()[1:]
+    assert control.split() == ["m", "1.0", "none", "2.00x", "2.00x", "2.00x", "-"]
+    assert planted.split() == ["m", "3.0", "3.00x", "2.00x", "1.00x", "3.00x", "1", "of", "2"]

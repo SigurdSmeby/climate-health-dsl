@@ -108,11 +108,11 @@ def test_several_parents_both_contribute():
 
     both = build(
         [
-            {"series": "rain", "lag": 1, "weight": 1.0},
-            {"series": "temp", "lag": 1, "weight": 1.0},
+            {"series": "rain", "lag": 1, "weight": 1.0, "standardize": True},
+            {"series": "temp", "lag": 1, "weight": 1.0, "standardize": True},
         ]
     )
-    rain_only = build([{"series": "rain", "lag": 1, "weight": 1.0}])
+    rain_only = build([{"series": "rain", "lag": 1, "weight": 1.0, "standardize": True}])
     assert not np.allclose(both[1:], rain_only[1:])
 
 
@@ -123,7 +123,7 @@ def test_dependency_weight_scales_the_contribution():
                 series_dict("rain", generate="seasonal_spike"),
                 series_dict(
                     "dam",
-                    depends_on=[{"series": "rain", "lag": 1, "weight": weight}],
+                    depends_on=[{"series": "rain", "lag": 1, "weight": weight, "standardize": True}],
                 ),
             ]
         )
@@ -137,7 +137,7 @@ def test_zero_weight_dependency_contributes_nothing():
         series=[
             series_dict("rain", generate="seasonal_spike"),
             series_dict(
-                "dam", depends_on=[{"series": "rain", "lag": 1, "weight": 0.0}]
+                "dam", depends_on=[{"series": "rain", "lag": 1, "weight": 0.0, "standardize": True}]
             ),
         ]
     )
@@ -212,7 +212,7 @@ def test_generate_and_depends_on_combine():
                 "dam",
                 generate="linear_trend",
                 params={"start": 100.0, "slope": 1.0},
-                depends_on=[{"series": "rain", "lag": 1, "weight": 1.0}],
+                depends_on=[{"series": "rain", "lag": 1, "weight": 1.0, "standardize": True}],
             ),
         ]
     )
@@ -266,7 +266,7 @@ def test_no_built_in_seasonality_without_a_seasonal_driver():
             series_dict(
                 "cases",
                 counts={},
-                depends_on=[{"series": "flatline", "lag": 0, "weight": 1.0}],
+                depends_on=[{"series": "flatline", "lag": 0, "weight": 1.0, "standardize": True}],
             ),
         ],
         n_total=104,
@@ -413,8 +413,8 @@ def test_repeated_parent_at_several_lags_warms_up_for_the_longest():
             series_dict(
                 "dam",
                 depends_on=[
-                    {"series": "rain", "lag": 1, "weight": 0.6},
-                    {"series": "rain", "lag": 3, "weight": 0.4},
+                    {"series": "rain", "lag": 1, "weight": 0.6, "standardize": True},
+                    {"series": "rain", "lag": 3, "weight": 0.4, "standardize": True},
                 ],
             ),
         ]
@@ -432,8 +432,8 @@ def test_a_zero_weight_entry_does_not_extend_the_warm_up():
             series_dict(
                 "dam",
                 depends_on=[
-                    {"series": "rain", "lag": 1, "weight": 1.0},
-                    {"series": "rain", "lag": 3, "weight": 0.0},
+                    {"series": "rain", "lag": 1, "weight": 1.0, "standardize": True},
+                    {"series": "rain", "lag": 3, "weight": 0.0, "standardize": True},
                 ],
             ),
         ]
@@ -462,7 +462,7 @@ def test_a_stochastic_transform_does_not_move_the_ar1_noise():
                 series_dict(
                     "s",
                     autoregressive={"phi": 0.7, "noise": 1.0},
-                    depends_on=[{"series": "p", "lag": 0, "weight": 1.0}],
+                    depends_on=[{"series": "p", "lag": 0, "weight": 1.0, "standardize": True}],
                 ),
                 series_dict(
                     "disease_cases", counts={}, depends_on=[{"series": "s", "lag": 1}]

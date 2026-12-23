@@ -68,7 +68,9 @@ def build_signal(
             values = _build_transform(tf.name, tf.params, spec.name).apply(
                 values, stream("transform", dep.series, tf.name, str(index))
             )
-        signal = signal + dep.weight * _standardize(values)
+        signal = signal + dep.weight * (
+            _standardize(values) if dep.standardize else values
+        )
 
     if spec.autoregressive is not None:
         signal = signal + _ar1(

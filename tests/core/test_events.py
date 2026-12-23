@@ -720,7 +720,7 @@ def test_multiplier_on_a_counted_series_is_warned_about():
                         "disease_cases",
                         counts={},
                         events={"storm": effect},
-                        depends_on=[{"series": "rain", "lag": 1, "weight": 1.0}],
+                        depends_on=[{"series": "rain", "lag": 1, "weight": 1.0, "standardize": True}],
                     ),
                 ],
             )
@@ -755,7 +755,7 @@ def test_a_counted_series_with_its_own_base_is_warned_about():
     def built(**extra):
         spec = {
             "counts": {},
-            "depends_on": [{"series": "rain", "lag": 1, "weight": 1.0}],
+            "depends_on": [{"series": "rain", "lag": 1, "weight": 1.0, "standardize": True}],
         }
         spec.update(extra)
         return parse_config(
@@ -796,7 +796,7 @@ def test_a_harmless_count_base_is_not_warned_about():
                         generate="flat",
                         params={"level": level},
                         counts={},
-                        depends_on=[{"series": "rain", "lag": 1, "weight": 1.0}],
+                        depends_on=[{"series": "rain", "lag": 1, "weight": 1.0, "standardize": True}],
                     ),
                 ],
             )

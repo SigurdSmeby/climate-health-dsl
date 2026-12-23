@@ -24,8 +24,13 @@ class Emitter(ABC):
     """Base class for anything that turns a signal into an output column."""
 
     @abstractmethod
-    def emit(self, signal: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    def emit(
+        self, signal: np.ndarray, rng: np.random.Generator, expected: bool = False
+    ) -> np.ndarray:
         """Return the output column for ``signal``.
+
+        With ``expected``, return the noise-free value (the mean of the
+        draw), which a probe uses as the ground truth to score against.
 
         The signal is NaN wherever a lag warm-up or a missing parent leaves
         it undefined; those periods must stay NaN rather than receive a

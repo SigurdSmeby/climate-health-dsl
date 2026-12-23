@@ -13,6 +13,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# To read the forecasts `chap eval` writes; only `dsl test` needs it.
+chap = ["xarray", "netcdf4"]
 dev = [
     "pytest",
     "pytest-cov",

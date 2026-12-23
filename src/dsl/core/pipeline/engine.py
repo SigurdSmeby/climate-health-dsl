@@ -23,7 +23,11 @@ from dsl.core.pipeline.periods import format_period, parse_period
 from dsl.core.pipeline.signal import apply_missing, build_signal
 
 
-def run(config: ScenarioConfig) -> pd.DataFrame:
+def run(
+    config: ScenarioConfig,
+    without: "tuple[str, int] | None" = None,
+    expected: bool = False,
+) -> pd.DataFrame:
     """Run the whole simulation described by ``config``.
 
     For each location: build every series in dependency order and assemble
@@ -31,6 +35,11 @@ def run(config: ScenarioConfig) -> pd.DataFrame:
 
     Args:
         config: A validated ScenarioConfig object.
+        without: (event, period): the same world, except that this event
+            does not fire in that period. Every random stream is unchanged,
+            so the two runs differ only by what that one firing caused.
+        expected: Give each count series its expected count instead of a
+            draw, and skip missing values: the noise-free truth.
 
     Returns:
         A DataFrame with n_total rows per location and columns:
@@ -45,12 +54,22 @@ def run(config: ScenarioConfig) -> pd.DataFrame:
     # Regional: drawn once, so every location is struck in the same periods.
     event_masks = {
         name: event.periods(
-            config.n_total, _child_rng(config.seed, "event", name)
+            config.n_total,
+            _child_rng(config.seed, "event", name),
+            calendar_months(config),
         )
         for name, event in config.events.items()
     }
+    if without is not None:
+        event, period = without
+        if not event_masks[event][period]:
+            raise ValueError(
+                f"event '{event}' does not fire in period {period}, so there "
+                f"is nothing to take away there. Add 'at: [{period}]' to the "
+                f"event to make it fire there in every run."
+            )
     frames = [
-        _run_one_location(config, location, event_masks)
+        _run_one_location(config, location, event_masks, expected, without)
         for location in config.locations
     ]
     return pd.concat(frames, ignore_index=True)
@@ -102,27 +121,76 @@ def series_events(config: ScenarioConfig) -> list[dict]:
     # series that actually reacts to them.
     for name, event in config.events.items():
         mask = event.periods(
-            config.n_total, _child_rng(config.seed, "event", name)
+            config.n_total,
+            _child_rng(config.seed, "event", name),
+            calendar_months(config),
         )
         for spec in config.series:
             if name not in spec.events:
                 continue
-            for index in np.flatnonzero(mask):
-                found.append(
-                    {
-                        "series": spec.name,
-                        "location": None,  # regional: every location at once
-                        "kind": name,
-                        "index": int(index),
-                    }
+            effect = spec.events[name]
+            if effect.delay is None:
+                for index in np.flatnonzero(mask):
+                    found.append(
+                        {
+                            "series": spec.name,
+                            "location": None,  # regional: every location at once
+                            "kind": name,
+                            "index": int(index),
+                        }
+                    )
+                continue
+            # A delayed effect lands where it shows in the data, and a drawn
+            # delay can differ per location: report each landing there, with
+            # the period that caused it. Same stream as the run, so it matches.
+            for location in config.locations:
+                at, _ = effect.landings(
+                    mask,
+                    _child_rng(config.seed, location, "event-strength", spec.name, name),
                 )
+                for cause, index in zip(np.flatnonzero(mask), at):
+                    if index < config.n_total:
+                        found.append(
+                            {
+                                "series": spec.name,
+                                "location": location,
+                                "kind": name,
+                                "index": int(index),
+                                "cause_index": int(cause),
+                            }
+                        )
     return found
+
+
+def calendar_months(config: ScenarioConfig) -> "np.ndarray | None":
+    """The calendar month (1-12) of every period, or None for yearly data.
+
+    Weekly data keeps 52 weeks a year, so week w falls in month
+    ``w * 12 // 52 + 1``, the same simplification its labels make.
+    """
+    if config.period == "yearly":
+        return None
+    if config.start_period is not None:
+        start_year, offset = parse_period(config.start_period, config.period)
+    else:
+        start_year, offset = 2000, 0
+    labels = [
+        format_period(i + offset, config.period, start_year)
+        for i in range(config.n_total)
+    ]
+    if config.period == "monthly":
+        return np.array([int(x[5:7]) for x in labels])
+    if config.period == "daily":
+        return np.array([int(x[4:6]) for x in labels])
+    return np.array([(int(x[6:8]) - 1) * 12 // 52 + 1 for x in labels])
 
 
 def _run_one_location(
     config: ScenarioConfig,
     location: str,
     event_masks: dict[str, np.ndarray],
+    expected: bool = False,
+    without: "tuple[str, int] | None" = None,
 ) -> pd.DataFrame:
     """Build every series for a single location and assemble its frame.
 
@@ -150,7 +218,7 @@ def _run_one_location(
     for name in config.series_order():
         spec = by_name[name]
         series, series_population = _build_series(
-            config, spec, location, values, event_masks
+            config, spec, location, values, event_masks, expected, without
         )
         values[name] = series
         # Every count series resolves the same per-location population, so
@@ -185,6 +253,8 @@ def _build_series(
     location: str,
     built: dict[str, np.ndarray],
     event_masks: dict[str, np.ndarray],
+    expected: bool = False,
+    without: "tuple[str, int] | None" = None,
 ) -> tuple[np.ndarray, "np.ndarray | None"]:
     """Build one series: base, parents, events, persistence, counts, gaps.
 
@@ -233,6 +303,7 @@ def _build_series(
             signal,
             event_masks[name],
             _child_rng(config.seed, location, "event-strength", spec.name, name),
+            skip=without[1] if without and without[0] == name else None,
         )
 
     population = None
@@ -252,8 +323,14 @@ def _build_series(
             **spec.counts.model_dump(exclude={"population"}),
         )
         signal = emitter.emit(
-            signal, _child_rng(config.seed, location, "counts", spec.name)
+            signal,
+            _child_rng(config.seed, location, "counts", spec.name),
+            expected=expected,
         )
+    # The truth is what would have been there, so a gap in any series, a
+    # driver included, is left out of it.
+    if expected:
+        return signal, population
 
     signal = apply_missing(
         signal,

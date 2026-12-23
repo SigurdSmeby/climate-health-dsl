@@ -74,8 +74,8 @@ series:
   - name: soil_moisture
     autoregressive: { phi: 0.8, noise: 0.3 }
     depends_on:
-      - { series: rainfall, lag: 1, weight: 1.0 }
-      - { series: temperature, lag: 1, weight: -0.4 }
+      - { series: rainfall, lag: 1, weight: 1.0, standardize: true }
+      - { series: temperature, lag: 1, weight: -0.4, standardize: true }
 
   - name: disease_cases
     counts:
@@ -88,9 +88,10 @@ series:
       - series: soil_moisture
         lag: 2
         weight: 2.0
+        standardize: true
         transforms:
           # Disease responds only above a threshold, and the effect spreads
           # over the following months rather than landing all at once.
           - { name: threshold, params: { mode: hinge, threshold: 0.3 } }
           - { name: distributed_lag, params: { weights: [0.5, 0.3, 0.2] } }
-      - { series: heatwaves, lag: 1, weight: 0.8 }
+      - { series: heatwaves, lag: 1, weight: 0.8, standardize: true }
