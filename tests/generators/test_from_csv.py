@@ -459,3 +459,12 @@ def test_a_valid_weekly_file_still_works(tmp_path, rng):
         3, "weekly", rng
     )
     assert np.array_equal(series, np.array([1.0, 2.0, 3.0]))
+
+
+def test_location_codes_are_read_as_written(tmp_path):
+    path = tmp_path / "d.csv"
+    path.write_text("time_period,location,rain\n2020-01,0301,1\n2020-01,NA,2\n2020-01,,3\n")
+    assert FromCsvGenerator.locations_in(str(path)) == ["0301", "NA"]
+    for name, value in (("0301", 1), ("NA", 2)):
+        generator = FromCsvGenerator(file=str(path), column="rain", source_location=name)
+        assert generator.generate(1, "monthly", None).tolist() == [value]

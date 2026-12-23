@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from dsl.generators.from_csv import AS_TEXT
+
 REPORT_NAME = "results.html"
 
 # Columns of probe_summary.csv that are not something the scenario swept.
@@ -47,7 +49,7 @@ def _worlds(data: Path, asked: pd.DataFrame) -> tuple[dict, list]:
     for dataset, probe in asked[["dataset", "probe"]].drop_duplicates().itertuples(index=False):
         folder = data / dataset / "probes" / probe
         spec = json.loads((folder / "probe.json").read_text())
-        for location, rows in pd.read_csv(folder / "A/data.csv").groupby("location"):
+        for location, rows in pd.read_csv(folder / "A/data.csv", converters=AS_TEXT).groupby("location"):
             labels = rows.time_period.astype(str).tolist()
             if labels not in periods:
                 periods.append(labels)

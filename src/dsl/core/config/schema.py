@@ -28,7 +28,7 @@ from typing import Literal
 import numpy as np
 from pydantic import BaseModel, Field, model_validator
 
-from dsl.core.config.events import _STRICT, EventEffectSpec, EventSpec
+from dsl.core.config.events import _STRICT, EventEffectSpec, EventSpec, RangeSpec
 from dsl.core.pipeline.periods import format_period, parse_period
 
 
@@ -354,7 +354,10 @@ class SeriesSpec(BaseModel):
                 f"needs a 'counts:' series. Use 'add' or 'multiplier' here."
             )
         add = _logit_step(effect.ratio, self.counts, where)
-        if effect.add is not None and not np.isclose(effect.add, add):
+        # A {min, max} is never the add that a ratio means.
+        if effect.add is not None and (
+            isinstance(effect.add, RangeSpec) or not np.isclose(effect.add, add)
+        ):
             raise ValueError(
                 f"{where}: give 'add' or 'ratio', not both (ratio means add {add:.6g})."
             )
