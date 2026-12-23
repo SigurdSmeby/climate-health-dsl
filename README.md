@@ -18,6 +18,8 @@ Python 3.11+, with [uv](https://docs.astral.sh/uv/):
 uv venv && uv pip install -e ".[dev]"
 ```
 
+To test CHAP models with `dsl test`, install `".[dev,chap]"` instead.
+
 ## Run
 
 ```bash
@@ -44,8 +46,9 @@ preset: climate
 n_total: 120
 ```
 
-Three ship — `minimal`, `climate` and `evaluation` (five folds plus the report
-that says what each one contains). A series you name is merged into the
+Seven ship. `minimal`, `climate` and `evaluation` (five folds plus the report
+that says what each one contains) are ordinary datasets. `effect`, `delay`,
+`season` and `decoy` are tests to ask a CHAP model. A series you name is merged into the
 preset's, so changing one parameter does not drop the rest.
 
 ### One scenario, many datasets
@@ -85,9 +88,12 @@ Four scenarios, each showing one thing:
 | [`linked_series.yaml`](examples/linked_series.yaml) | series driving each other, and a shock hitting several at once |
 | [`cross_validation.yaml`](examples/cross_validation.yaml) | folds for evaluation, with a report of what each contains |
 
+To test a CHAP model, start from a template instead:
+`dsl new --template effect` (or `delay`, `season`, `decoy`).
+
 ## Development
 
-`uv run pytest` (833 tests) covers determinism, ground-truth recovery,
+`uv run pytest` covers determinism, ground-truth recovery,
 validation and the full CLI. `uv run ruff check .` lints. Add tests with every
 feature, in the same commit; commits follow
 [Conventional Commits](https://www.conventionalcommits.org).

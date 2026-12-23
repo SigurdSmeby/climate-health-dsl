@@ -11,8 +11,6 @@ import inspect
 import numpy as np
 
 from dsl.core.extension.transform_base import get_transform
-from dsl.transforms.lag import LagTransform
-from dsl.transforms.missing import MissingTransform
 
 
 def build_signal(
@@ -59,9 +57,7 @@ def build_signal(
     for dep in spec.depends_on:
         if dep.weight == 0:
             continue
-        values = LagTransform(n=dep.lag).apply(
-            parents[dep.series], stream("lag", dep.series)
-        )
+        values = shift(parents[dep.series], dep.lag)
         for index, tf in enumerate(dep.transforms):
             # Keyed by position as well as name: the same transform twice
             # on one parent must not draw the same numbers.
@@ -81,6 +77,26 @@ def build_signal(
         )
 
     return signal
+
+
+def shift(series: np.ndarray, n: int) -> np.ndarray:
+    """Delay a series by n periods, so its effect appears later.
+
+    Causal: the first n positions have no valid past and become NaN.
+    ``np.roll`` would wrap the end of the series onto the start instead,
+    leaking future values into the past.
+
+    Args:
+        series: The parent's values.
+        n: Periods of delay, 0 or more.
+
+    Returns:
+        A shifted copy of the same length.
+        Example: array([nan, nan, 50.5, 59.3, ...]) for n=2.
+    """
+    out = np.full(len(series), np.nan)
+    out[n:] = series[: max(len(series) - n, 0)]
+    return out
 
 
 def _build_transform(name: str, params: dict, series: str):
@@ -142,7 +158,7 @@ def apply_missing(
     """
     if rate <= 0:
         return values
-    return MissingTransform(rate=rate).apply(values, rng)
+    return np.where(rng.random(len(values)) < rate, np.nan, values)
 
 
 def _ar1(

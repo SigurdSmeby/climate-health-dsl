@@ -27,10 +27,11 @@ series:
   - name: rainfall
     generate: seasonal_spike
     params: { spike_height: 25 }
+    events: { storm: { add: 40 } }   # what the storm does to the rain
   - name: disease_cases
     counts: { median_rate: 0.1 }
     depends_on:
-      - { series: rainfall, lag: 2, weight: 1.5, standardize: true }
+      - { series: rainfall, lag: 2, weight: 0.03 }   # per mm of rain
 ```
 
 ## Scenario
@@ -283,9 +284,7 @@ depends_on:
 |---|---|---|
 | `threshold` | Nonlinear response: `hinge` (effect only above the threshold), `step` (binary switch), `quadratic` (U-shape: the extremes matter most), `peak` (inverted U: `threshold` is an optimum, both sides matter less — the usual shape for temperature). | `mode`, `threshold` |
 | `distributed_lag` | Spreads the effect across a kernel of lags instead of one delay. Index *i* weights lag *i*. | `weights` (list) |
-| `lag` | Delays by N periods. The warm-up becomes NaN. | `n` |
-| `missing` | Blanks values at random, imitating reporting gaps. | `rate` |
-| `block_missing` | Blanks contiguous runs — a reporting outage, versus `missing`'s scattered gaps. | `n_blocks`, `block_len` |
+| `block_missing` | Blanks contiguous runs — a reporting outage, versus the scattered gaps of `missing_rate:`. | `n_blocks`, `block_len` |
 | `heavy_tail` | Adds Student-t noise: fat tails and outliers, to stress a model that assumes Gaussian. | `scale`, `df` (low = heavier) |
 | `log` | Saturating response: `log(x + shift)`, so equal *ratios* matter equally and the first 100mm of rain counts for more than the second. `shift` keeps a legitimate zero finite. | `shift` (default 1.0) |
 | `power` | `x ** exponent`: `0.5` saturates mildly, `1.0` is linear (identity), `2.0` accelerates. Sweeping the exponent sweeps the curve's *shape*. | `exponent` (default 1.0) |
@@ -581,7 +580,7 @@ sidecar records that version). Two such changes have happened:
 
 | Change | What it moved |
 |---|---|
-| Per-component RNG streams | Any scenario using a stochastic transform (`heavy_tail`, `missing`, `block_missing`) or `autoregressive:`. Before it, adding a transform to one dependency shifted another's draws. |
+| Per-component RNG streams | Any scenario using a stochastic transform (`heavy_tail`, `block_missing`) or `autoregressive:`. Before it, adding a transform to one dependency shifted another's draws. |
 | Seed no longer masked to 32 bits | Seeds above 2³², which previously aliased onto `seed % 2³²`. |
 
 Output is checked against the dataset

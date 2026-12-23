@@ -8,10 +8,10 @@ scenario did not mention, so lists of named entries merge per entry.
 import pytest
 import yaml
 
-from dsl._presets import PRESET_KEY, PRESETS_DIR, available, merge, resolve_preset
-from dsl._scenario import _load_scenario_dict, _parse_dict
-from dsl._sweep import expand_sweeps
-from dsl.cli import main
+from dsl.cli.main import main
+from dsl.cli.presets import PRESET_KEY, PRESETS_DIR, available, merge, resolve_preset
+from dsl.cli.scenario import _load_scenario_dict, _parse_dict
+from dsl.cli.sweep import expand_sweeps
 from dsl.core.pipeline.engine import run
 
 # --- The merge rule, in isolation. ------------------------------------------
@@ -149,7 +149,7 @@ def test_the_key_is_removed_after_resolution():
 
 
 def test_a_preset_cannot_itself_use_a_preset(tmp_path, monkeypatch):
-    import dsl._presets as presets_module
+    import dsl.cli.presets as presets_module
 
     (tmp_path / "chained.yaml").write_text(yaml.safe_dump(
         {PRESET_KEY: "climate", "n_total": 10},

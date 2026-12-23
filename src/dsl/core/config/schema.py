@@ -5,9 +5,11 @@ Validation is two-tier:
 - **Hard errors** (impossible scenarios) raise during ``parse_config`` and
   stop the run before anything is generated. Most checks come free from
   Pydantic; the cross-field checks live in validators below.
-- **Warnings** (suspicious but legal scenarios) come from the separate
-  ``validate_scenario`` function, which never raises. The CLI prints them
-  and proceeds.
+- **Warnings** (suspicious but legal scenarios) come from
+  ``validate_scenario`` in ``scenario_warnings.py``, which never raises. The
+  CLI prints them and proceeds.
+
+What an event is, and what it does to a series, is in ``events.py``.
 
 A scenario is ONE list of series. A series is a count series iff it carries a
 ``counts:`` block, and any series may ``depends_on`` any other, so the list is
@@ -16,22 +18,18 @@ a DAG that ``series_order`` topologically sorts. Cycles are rejected.
 Generator-specific parameters are deliberately NOT modelled here: the schema
 validates each series' envelope (name / generate / params) and each
 generator validates its own params, so this file does not grow when
-generators are added. Two pragmatic name-based exceptions look inside params:
-the lag-adding transforms (``_transform_lag``) and the from_csv
-multi-location warning in ``validate_scenario``.
+generators are added. One pragmatic exception looks inside params by name:
+``distributed_lag`` in ``_transform_lag``.
 """
 from collections import Counter
 from graphlib import CycleError, TopologicalSorter
 from typing import Literal
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, Field, model_validator
 
-from dsl.core.pipeline.periods import format_period, parse_period, periods_per_year
-
-# Every model: extra="forbid" rejects typo'd keys; allow_inf_nan=False rejects
-# NaN/Inf in float fields (a non-finite weight would corrupt the output).
-_STRICT = ConfigDict(extra="forbid", allow_inf_nan=False)
+from dsl.core.config.events import _STRICT, EventEffectSpec, EventSpec
+from dsl.core.pipeline.periods import format_period, parse_period
 
 
 # Classes first (data-driven module exception): they are the main point of
@@ -117,416 +115,6 @@ class CountsSpec(BaseModel):
                 f"max_rate ({self.max_rate})."
             )
         return self
-
-
-class EventSpec(BaseModel):
-    """A named shock under ``events:`` — when it fires.
-
-    Exactly one of ``rate`` (each period independently, seeded), ``count``
-    (that many periods drawn at random, seeded), explicit ``at`` periods or
-    ``per_fold``: two sources of truth for the timing would be ambiguous. Events are regional — drawn once and shared by every location,
-    so a storm hits the whole region in the same periods.
-    """
-
-    model_config = _STRICT
-
-    rate: float | None = Field(default=None, ge=0.0, le=1.0)
-    at: list[int] | None = None
-    # Resolved into `at` once the split is known, so every fold's TEST half
-    # holds this many — otherwise the author must work out the fold
-    # boundaries by hand and redo it whenever k or n_total changes. A list
-    # gives a count per fold, in order, for deliberately uneven coverage.
-    per_fold: int | list[int] | None = None
-    # A number, so a sweep can vary how many events a dataset holds; a list
-    # under `at` can't be swept. Drawn uniformly over every placement that
-    # keeps `min_gap` periods between events, inside `between` (inclusive).
-    count: int | None = Field(default=None, ge=0)
-    min_gap: int = Field(default=1, ge=1)
-    between: tuple[int, int] | None = None
-    # Calendar months (1-12) the event may fire in, so a storm can be kept to
-    # the rainy season. Works with `rate` and `count`.
-    months: list[int] | None = None
-
-    @model_validator(mode="after")
-    def _check_timing(self) -> "EventSpec":
-        """Check exactly one timing source is given, and that it is usable.
-
-        Returns:
-            self, unchanged, if the timing is well formed.
-
-        Errors Caught (raised to caller):
-            ValueError: If not exactly one of rate/at/per_fold is set, or any
-                listed period is negative.
-        """
-        given = sum(
-            x is not None
-            for x in (self.rate, self.at, self.per_fold, self.count)
-        )
-        # `count` with `at`: the listed periods plus that many random ones,
-        # so a probe can take away one known firing of an ordinary event.
-        if self.count is not None and self.at is not None:
-            given -= 1
-        if given != 1:
-            raise ValueError(
-                "an event needs exactly one of 'rate' (fires randomly), 'at' "
-                "(fires at these periods), 'count' (this many random periods) "
-                f"or 'per_fold' (one per fold's test half); {given} were given."
-            )
-        if self.count is None and (
-            self.min_gap != 1 or self.between is not None
-        ):
-            raise ValueError(
-                "'min_gap' and 'between' only apply to an event with 'count'."
-            )
-        if self.months is not None:
-            if (self.at is not None and self.count is None) or self.per_fold is not None:
-                raise ValueError(
-                    "'months' only applies to an event with 'rate' or "
-                    "'count'; 'at' and 'per_fold' already name the periods."
-                )
-            if not self.months or any(not 1 <= m <= 12 for m in self.months):
-                raise ValueError(
-                    f"'months' must be calendar months 1-12, got {self.months}."
-                )
-        if self.between is not None and not 0 <= self.between[0] <= self.between[1]:
-            raise ValueError(
-                f"'between' must be [first, last] with 0 <= first <= last, "
-                f"got {list(self.between)}."
-            )
-        if self.per_fold is not None:
-            counts = (
-                self.per_fold
-                if isinstance(self.per_fold, list)
-                else [self.per_fold]
-            )
-            if not counts:
-                raise ValueError("'per_fold' must not be an empty list.")
-            if any(n < 0 for n in counts):
-                raise ValueError(
-                    f"'per_fold' counts must be >= 0, got {self.per_fold}."
-                )
-            if not isinstance(self.per_fold, list) and self.per_fold < 1:
-                raise ValueError(
-                    "'per_fold' must be >= 1; use a list like [1, 0, 1] to "
-                    "leave a specific fold empty on purpose."
-                )
-            return self
-        # An empty `at` is allowed: `per_fold: [0, 0, 0]` resolves to exactly
-        # that, and metadata.json records the RESOLVED scenario, so rejecting
-        # it left a run unable to reproduce itself from its own sidecar. An
-        # event that never fires is a legitimate thing to declare, and the
-        # fold report already warns about folds that test nothing.
-        if self.at is not None and any(period < 0 for period in self.at):
-            raise ValueError(f"'at' periods must be >= 0, got {self.at}.")
-        return self
-
-    def periods(
-        self,
-        n_total: int,
-        rng: np.random.Generator,
-        months: "np.ndarray | None" = None,
-    ) -> np.ndarray:
-        """Return the periods this event fires in.
-
-        Args:
-            n_total: Length of the series, so a rate draw covers every period.
-            rng: Seeded generator, used only for a rate-driven event.
-            months: The calendar month (1-12) of every period, or None when
-                the resolution has none (yearly). Needed only if the event
-                sets ``months``.
-
-        Returns:
-            A boolean mask of length n_total, True where the event fires.
-            Example: array([False, False, True, False, ...]) for at=[2].
-
-        Errors Caught (raised to caller):
-            ValueError: If ``count`` events with ``min_gap`` don't fit in
-                ``between`` (or the series), or ``months`` is set on a
-                resolution without calendar months.
-        """
-        allowed = np.ones(n_total, dtype=bool)
-        if self.months is not None:
-            if months is None:
-                raise ValueError(
-                    "'months' needs a resolution with calendar months; "
-                    "yearly periods have none."
-                )
-            allowed = np.isin(months, self.months)
-        if self.count is not None:
-            first, last = self.between or (0, n_total - 1)
-            close = [p for p in self.at or []
-                     if first - self.min_gap < p < last + self.min_gap]
-            if close:
-                # The listed firings take room among the random ones.
-                for p in close:
-                    allowed[max(p - self.min_gap + 1, 0):p + self.min_gap] = False
-                mask = self._draw_count_around(allowed, rng)
-            elif self.months is None:
-                mask = self._draw_count(n_total, rng)
-            else:
-                mask = self._draw_count_in(allowed, rng)
-            mask[self.at or []] = True
-            return mask
-        if self.at is not None:
-            mask = np.zeros(n_total, dtype=bool)
-            mask[self.at] = True
-            return mask
-        return (rng.random(n_total) < self.rate) & allowed
-
-    def _draw_count_around(
-        self, allowed: np.ndarray, rng: np.random.Generator
-    ) -> np.ndarray:
-        """Place ``count`` events in the allowed periods, ``min_gap`` apart.
-
-        Counts how many placements each choice leaves open and picks in that
-        proportion, so every valid placement is equally likely, also when
-        they are a tight fit.
-        """
-        first, last = self.between or (0, len(allowed) - 1)
-        last = min(last, len(allowed) - 1)
-        k, gap = self.count, self.min_gap
-        # ways[i][j]: how to place j events in periods i..last.
-        ways = [[1] + [0] * k for _ in range(last + 1 + gap)]
-        for i in range(last, first - 1, -1):
-            for j in range(1, k + 1):
-                ways[i][j] = ways[i + 1][j] + (ways[i + gap][j - 1] if allowed[i] else 0)
-        if k and (first > last or not ways[first][k]):
-            raise ValueError(
-                f"{k} events at least {gap} periods apart, and as far from "
-                f"the periods in 'at', don't fit in periods {first}..{last}."
-            )
-        mask = np.zeros(len(allowed), dtype=bool)
-        i, left = first, k
-        while left:
-            if allowed[i] and rng.random() < ways[i + gap][left - 1] / ways[i][left]:
-                mask[i] = True
-                left -= 1
-                i += gap
-            else:
-                i += 1
-        return mask
-
-    def _draw_count_in(
-        self, allowed: np.ndarray, rng: np.random.Generator
-    ) -> np.ndarray:
-        """Place ``count`` events among the allowed periods, by rejection.
-
-        Allowed periods are not contiguous, so the exact spread trick in
-        ``_draw_count`` does not apply. Redrawing until the gaps hold is
-        still uniform over every valid placement.
-        """
-        # ponytail: rejection sampling; a tight fit (few allowed periods, big
-        # gap) can need many tries. Switch to a constructive draw if it bites.
-        first, last = self.between or (0, len(allowed) - 1)
-        candidates = np.flatnonzero(allowed)
-        candidates = candidates[(candidates >= first) & (candidates <= last)]
-        k = self.count
-        mask = np.zeros(len(allowed), dtype=bool)
-        if k == 0:
-            return mask
-        if len(candidates) >= k:
-            for _ in range(10_000):
-                picked = np.sort(rng.choice(candidates, size=k, replace=False))
-                if k == 1 or np.diff(picked).min() >= self.min_gap:
-                    mask[picked] = True
-                    return mask
-        raise ValueError(
-            f"could not place {k} events at least {self.min_gap} periods "
-            f"apart in months {self.months} within periods {first}..{last}."
-        )
-
-    def _draw_count(self, n_total: int, rng: np.random.Generator) -> np.ndarray:
-        """Place ``count`` events uniformly among the placements that fit.
-
-        Drawing k slots from a range shrunk by the (k-1)*(min_gap-1) periods
-        the gaps need, then spreading them back out, hits every valid
-        placement with equal probability and never needs a retry.
-        """
-        first, last = self.between or (0, n_total - 1)
-        last = min(last, n_total - 1)
-        k, gap = self.count, self.min_gap
-        room = last - first + 1 - max(k - 1, 0) * (gap - 1)
-        if room < k:
-            raise ValueError(
-                f"{k} events at least {gap} periods apart don't fit in "
-                f"periods {first}..{last}."
-            )
-        slots = np.sort(rng.choice(room, size=k, replace=False))
-        mask = np.zeros(n_total, dtype=bool)
-        mask[first + slots + np.arange(k) * (gap - 1)] = True
-        return mask
-
-
-class RangeSpec(BaseModel):
-    """A uniform range, drawn per event rather than fixed.
-
-    A single number means every event has exactly that strength, so a model
-    can match it by memorising the constant. A range makes each one differ,
-    which asks the harder question: did the model recover how *hard* the
-    event was, not just when it happened.
-    """
-
-    model_config = _STRICT
-
-    min: float
-    max: float
-
-    @model_validator(mode="after")
-    def _check_order(self) -> "RangeSpec":
-        """Check the range is non-empty.
-
-        Returns:
-            self, unchanged, if min < max.
-
-        Errors Caught (raised to caller):
-            ValueError: If min is not below max.
-        """
-        if self.min >= self.max:
-            raise ValueError(
-                f"min ({self.min}) must be below max ({self.max})."
-            )
-        return self
-
-    def draw(self, size: int, rng: np.random.Generator) -> np.ndarray:
-        """Draw ``size`` values uniformly from the range.
-
-        Args:
-            size: How many values to draw.
-            rng: Seeded generator, so the draws are reproducible.
-
-        Returns:
-            An array of ``size`` floats in [min, max).
-        """
-        return rng.uniform(self.min, self.max, size=size)
-
-
-class EventEffectSpec(BaseModel):
-    """What an event does to one series when it fires.
-
-    ``multiplier`` scales the series (proportional: it grows with the series'
-    own level and can never move a series sitting at zero); ``add`` shifts it
-    by a fixed amount regardless of level. Both are signed, so one event can
-    raise rainfall and lower temperature in the same period.
-    """
-
-    model_config = _STRICT
-
-    # A number is exact; a {min, max} range is drawn per event, so each one
-    # differs.
-    multiplier: float | RangeSpec | None = None
-    add: float | RangeSpec | None = None
-    # On a count series: this many times as many cases. Resolved into `add`
-    # on the logit scale when the series is read, exact at median_rate.
-    ratio: float | None = Field(default=None, gt=0)
-    # Periods between the event and its effect on this series. A {min, max}
-    # range is drawn per event (whole periods, both ends included), so each
-    # event in one dataset can land after a different delay.
-    delay: int | RangeSpec | None = None
-
-    @model_validator(mode="after")
-    def _check_effect(self) -> "EventEffectSpec":
-        """Check exactly one of multiplier/add is given.
-
-        Returns:
-            self, unchanged, if exactly one effect is set.
-
-        Errors Caught (raised to caller):
-            ValueError: If neither or both are set.
-        """
-        given = [x for x in (self.multiplier, self.add, self.ratio) if x is not None]
-        # metadata.json records ratio and the add it resolved into; the
-        # series resolver checks those agree.
-        if self.ratio is not None and self.add is not None and self.multiplier is None:
-            given = [self.ratio]
-        if len(given) != 1:
-            raise ValueError(
-                "an event effect needs exactly one of 'multiplier' (scales "
-                "the series), 'add' (shifts it by a fixed amount) or 'ratio' "
-                "(times as many cases, on a count series)."
-            )
-        d = self.delay
-        ends = [d] if isinstance(d, int) else [d.min, d.max] if d else []
-        if any(x < 0 or x != int(x) for x in ends):
-            raise ValueError(
-                f"'delay' must be whole periods >= 0, got {ends}."
-            )
-        return self
-
-    def landings(
-        self, mask: np.ndarray, rng: "np.random.Generator | None"
-    ) -> tuple[np.ndarray, "float | np.ndarray"]:
-        """Where each firing's effect lands, and how strong it is.
-
-        Strength is drawn before delay, so adding a delay never changes the
-        strengths an existing scenario drew. A landing past the end is kept
-        here; ``apply`` drops it.
-
-        Args:
-            mask: Boolean mask of the periods the event fires in.
-            rng: Seeded generator, needed when strength or delay is a range.
-
-        Returns:
-            (landing periods, strength): one landing per firing, in order;
-            strength is a number or one value per firing.
-
-        Errors Caught (raised to caller):
-            ValueError: If a range is used but no rng was given.
-        """
-        fired = np.flatnonzero(mask)
-        effect = self.multiplier if self.multiplier is not None else self.add
-        needs_rng = isinstance(effect, RangeSpec) or isinstance(self.delay, RangeSpec)
-        if needs_rng and rng is None:
-            raise ValueError(
-                "a {min, max} event effect needs a random generator; "
-                "this is an internal error, not a scenario problem."
-            )
-        strength = (
-            effect.draw(len(fired), rng) if isinstance(effect, RangeSpec) else effect
-        )
-        if isinstance(self.delay, RangeSpec):
-            fired = fired + rng.integers(
-                int(self.delay.min), int(self.delay.max) + 1, size=len(fired)
-            )
-        elif self.delay:
-            fired = fired + self.delay
-        return fired, strength
-
-    def apply(
-        self,
-        values: np.ndarray,
-        mask: np.ndarray,
-        rng: "np.random.Generator | None" = None,
-        skip: int | None = None,
-    ) -> np.ndarray:
-        """Apply this effect wherever the event fires.
-
-        Args:
-            values: The series so far.
-            mask: Boolean mask of the periods the event fires in.
-            rng: Seeded generator, needed only when the effect is a range —
-                each firing then gets its own strength.
-            skip: Leave out the firing in this period. It is still drawn for,
-                so the other firings keep their own strength and delay.
-
-        Returns:
-            A copy of values with the effect applied at the masked periods.
-
-        Errors Caught (raised to caller):
-            ValueError: If the effect is a range but no rng was given.
-        """
-        out = values.copy()
-        at, strength = self.landings(mask, rng)
-        strength = np.broadcast_to(strength, at.shape).astype(float)
-        inside = at < len(out)
-        if skip is not None:
-            inside &= np.flatnonzero(mask) != skip
-        # .at, not fancy assignment: two events delayed into the same period
-        # must both count.
-        if self.multiplier is not None:
-            np.multiply.at(out, at[inside], strength[inside])
-        else:
-            np.add.at(out, at[inside], strength[inside])
-        return out
 
 
 class Fold(BaseModel):
@@ -620,39 +208,18 @@ class TransformSpec(BaseModel):
 
     @model_validator(mode="after")
     def _check_period_counts(self) -> "TransformSpec":
-        """Check the lag transforms' period counts are usable.
+        """Check that ``distributed_lag`` got a list of weights.
 
-        Scoped to the transforms whose params this module already reads by
-        name in ``_transform_lag``; `n` and `weights` mean something
-        specific there, and nothing is assumed about what they mean to a
-        transform registered elsewhere.
-
-        A float `n` otherwise reaches numpy as a slice index and fails with
-        "slice indices must be integers" — true, but naming neither the
-        transform nor the scenario. Booleans are ints in Python, so
-        `n: true` would silently mean 1, and a non-sized `weights` raises
-        TypeError from inside this validator, which pydantic does not turn
-        into a ValidationError.
+        Scoped to the one transform whose params this module reads by name,
+        in ``_transform_lag``. A non-sized `weights` would raise TypeError
+        there, which pydantic does not turn into a ValidationError.
 
         Returns:
             self, unchanged, if the params are usable.
 
         Errors Caught (raised to caller):
-            ValueError: If a period count is not a non-negative whole
-                number, or `weights` is not a list.
+            ValueError: If `weights` is not a list.
         """
-        if self.name == "lag" and "n" in self.params:
-            n = self.params["n"]
-            if isinstance(n, bool) or not isinstance(n, int):
-                raise ValueError(
-                    f"transform '{self.name}' needs 'n' to be a whole number "
-                    f"of periods, got {n!r}."
-                )
-            if n < 0:
-                raise ValueError(
-                    f"transform '{self.name}' needs 'n' to be 0 or more, "
-                    f"got {n}."
-                )
         if self.name == "distributed_lag" and self.params.get("weights") is not None:
             weights = self.params["weights"]
             if not isinstance(weights, (list, tuple)):
@@ -1420,8 +987,8 @@ class ScenarioConfig(BaseModel):
 def _transform_lag(transforms: "list[TransformSpec]") -> int:
     """Sum the extra warm-up periods a dependency's transforms add.
 
-    ponytail: knows 'lag' and 'distributed_lag' by name; grow a
-    Transform.warmup API if a third lag-adding transform appears.
+    ponytail: knows 'distributed_lag' by name; grow a Transform.warmup API
+    if a second lag-adding transform appears.
 
     Args:
         transforms: The dependency's transforms list, in application order.
@@ -1432,48 +999,10 @@ def _transform_lag(transforms: "list[TransformSpec]") -> int:
     """
     extra = 0
     for tf in transforms:
-        if tf.name == "lag":
-            extra += int(tf.params.get("n", 0) or 0)
-        elif tf.name == "distributed_lag":
+        if tf.name == "distributed_lag":
             weights = tf.params.get("weights") or []
             extra += max(len(weights) - 1, 0)
     return extra
-
-
-def _effect_delays(config: "ScenarioConfig", event: str) -> set[int]:
-    """Every delay, in periods, from an event to a count series it moves.
-
-    Follows the event through the series that react to it and everything that
-    depends on them. A control (weight 0, ratio 1) moves nothing, so it adds
-    no delay. Transforms other than the lag ones are taken as immediate.
-    """
-    by_name = {spec.name: spec for spec in config.series}
-    reached: dict[str, set[int]] = {}
-    for name in config.series_order():
-        spec = by_name[name]
-        delays: set[int] = set()
-        effect = spec.events.get(event)
-        if effect is not None and effect.add != 0 and effect.multiplier != 1:
-            wait = effect.delay or 0
-            delays |= (
-                set(range(int(wait.min), int(wait.max) + 1))
-                if isinstance(wait, RangeSpec) else {wait}
-            )
-        for dep in spec.depends_on:
-            if dep.weight == 0:
-                continue
-            lags = {dep.lag}
-            for tf in dep.transforms:
-                steps = [0]
-                if tf.name == "lag":
-                    steps = [int(tf.params.get("n", 0) or 0)]
-                elif tf.name == "distributed_lag":
-                    steps = [i for i, w in enumerate(tf.params.get("weights") or []) if w]
-                lags = {a + b for a in lags for b in steps}
-            delays |= {a + b for a in reached[dep.series] for b in lags}
-        # Nothing past the end of the series can matter.
-        reached[name] = {d for d in delays if d < config.n_total}
-    return {d for s in config.series if s.counts is not None for d in reached[s.name]}
 
 
 # Public functions last.
@@ -1491,207 +1020,3 @@ def parse_config(data: dict) -> ScenarioConfig:
             messages.
     """
     return ScenarioConfig(**data)
-
-
-# Seasonal generators that count position from row 0. seasonal_spike is
-# anchored to the calendar instead, so it is deliberately absent.
-_CYCLE_FROM_ROW_ZERO = ("seasonal_smooth",)
-
-
-def validate_scenario(config: ScenarioConfig) -> list[str]:
-    """Soft validation: return warnings for suspicious-but-legal scenarios.
-
-    These warnings do not stop execution — the CLI prints them and proceeds.
-
-    Args:
-        config: A validated ScenarioConfig.
-
-    Returns:
-        A list of warning messages (empty if no issues found).
-        Example: ["series 'rainfall' is declared but nothing depends on it "
-        "(decoy/confounder, or a mistake?)"]
-    """
-    warnings: list[str] = []
-
-    for name, probe in config.probes.items():
-        delays = _effect_delays(config, probe.event)
-        if delays and not any(1 <= d <= probe.horizon for d in delays):
-            shown = ", ".join(str(d) for d in sorted(delays))
-            warnings.append(
-                f"probe '{name}': '{probe.event}' reaches the case counts "
-                f"after {shown} periods, but the forecast covers 1 to "
-                f"{probe.horizon}. The truth will show no effect, as if "
-                f"nothing was planted. "
-                + ("Raise 'horizon'." if max(delays) > probe.horizon
-                   else "Give the effect a lag of at least 1.")
-            )
-
-    # Orphan series may be an intentional decoy/confounder → warning only.
-    used = {dep.series for spec in config.series for dep in spec.depends_on}
-    # A series that shares an event with another is linked through it: the
-    # same storm raises rainfall and, after a delay, disease.
-    for event in config.events:
-        reacting = [spec.name for spec in config.series if event in spec.events]
-        if len(reacting) > 1:
-            used.update(reacting)
-    for spec in config.series:
-        # A count series is an output in its own right, so it is never orphaned.
-        if spec.name not in used and spec.counts is None:
-            warnings.append(
-                f"series '{spec.name}' is declared but nothing depends on it "
-                f"(decoy/confounder, or a mistake?)"
-            )
-
-    reacted_to = {name for spec in config.series for name in spec.events}
-    for name in config.events:
-        if name not in reacted_to:
-            warnings.append(
-                f"event '{name}' is declared but no series reacts to it; it "
-                f"will have no effect on the output."
-            )
-
-    if not any(spec.counts is not None for spec in config.series):
-        warnings.append(
-            "no series has a 'counts' block, so the dataset has no disease "
-            "signal — only climate columns."
-        )
-
-    for spec in config.series:
-        if spec.missing_rate >= 0.5:
-            warnings.append(
-                f"series '{spec.name}' has missing_rate {spec.missing_rate}; "
-                f"half or more of its values will be NaN."
-            )
-
-    cycle = periods_per_year(config.period)
-    if config.n_total < cycle:
-        warnings.append(
-            f"n_total ({config.n_total}) is shorter than one seasonal cycle "
-            f"({cycle} {config.period} periods); seasonality will not be visible."
-        )
-
-    # Generators that start their cycle at row 0 rather than at the calendar
-    # year, so a mid-year start leaves them out of phase with their labels.
-    if config.start_period is not None:
-        _, offset = parse_period(config.start_period, config.period)
-        if offset != 0:
-            for spec in config.series:
-                if spec.generate in _CYCLE_FROM_ROW_ZERO:
-                    warnings.append(
-                        f"series '{spec.name}' uses '{spec.generate}', which "
-                        f"starts its cycle at the first row rather than at "
-                        f"the calendar year, so with start_period "
-                        f"'{config.start_period}' its seasonal phase does "
-                        f"not match the period labels."
-                    )
-
-    # If the largest lag covers the whole training split, every training
-    # target is warm-up NaN — nothing to learn from.
-    # Weight 0 is skipped outright when the signal is built, so such a
-    # parent blanks nothing and must not count towards the warm-up —
-    # otherwise a decoy with a long lag warns about folds it cannot
-    # affect.
-    deps = [
-        dep
-        for spec in config.series
-        for dep in spec.depends_on
-        if dep.weight != 0
-    ]
-    max_lag = max(
-        (d.lag + _transform_lag(d.transforms) for d in deps), default=0
-    )
-    if config.split is not None:
-        if config.split.scheme == "blocked":
-            warnings.append(
-                "split scheme 'blocked' trains on periods that come AFTER "
-                "the test block, so a fold can leak the future into training; "
-                "use 'expanding' to evaluate forecasting."
-            )
-        folds = config.folds()
-        if deps and folds:
-            shortest = min(len(f.train_periods) for f in folds)
-            if max_lag >= shortest:
-                warnings.append(
-                    f"max dependency lag ({max_lag}) covers the whole "
-                    f"training split of the shortest fold ({shortest} "
-                    f"periods); that fold has no observed values to learn "
-                    f"from (all warm-up NaN)."
-                )
-
-    # `multiplier` scales what is already there, so on a series pinned at
-    # zero the event fires and changes nothing: the dataset holds no trace
-    # of something the scenario declares. `flat` with no spread is the case
-    # that is certain from the YAML alone — a zero-CENTRED series (one with
-    # no `generate:`, say) can also swallow it, but only at the periods it
-    # happens to cross zero, which is not knowable before generating.
-    for var in config.series:
-        if var.generate != "flat":
-            continue
-        if var.params.get("level", 0.0) != 0.0 or var.params.get("noise", 1.0) != 0.0:
-            continue
-        for event_name, effect in (var.events or {}).items():
-            if effect.multiplier is not None:
-                warnings.append(
-                    f"series '{var.name}' is flat at zero and reacts to "
-                    f"event '{event_name}' with 'multiplier', which scales "
-                    f"what is already there; zero times anything is zero, so "
-                    f"the event would fire and leave no trace in the data. "
-                    f"Use 'add' to shift it by a fixed amount."
-                )
-
-    # A count series' signal is on the logit scale, centred near zero by
-    # the standardizing its parents go through. Multiplying there scales
-    # distance from the centre rather than the case count: a storm with
-    # multiplier 3 HALVED the cases in a period whose signal was negative.
-    for var in config.series:
-        if var.counts is None:
-            continue
-        for event_name, effect in (var.events or {}).items():
-            if effect.multiplier is not None:
-                warnings.append(
-                    f"series '{var.name}' reacts to event '{event_name}' "
-                    f"with 'multiplier', but a counted series' signal sits "
-                    f"on the logit scale around zero, so scaling it moves "
-                    f"cases DOWN wherever the signal is negative. Use 'add' "
-                    f"to shift the rate in one direction, or put the event "
-                    f"on a driver instead."
-                )
-
-    # A count series' own base is added UNSTANDARDIZED to its parents'
-    # standardized contributions, so a large constant base dominates the
-    # signal and pins the rate at its ceiling — the drivers then barely
-    # move the counts, which is the opposite of what the scenario says.
-    for var in config.series:
-        if var.counts is None or var.generate is None or not var.depends_on:
-            continue
-        # Only when the base is big enough to matter. Standardized parents
-        # contribute roughly ±1, so a base of that order rides along with
-        # them; measured, a flat level of 5 already collapses the case
-        # range from 19,179 wide to 1,507, while a level of 0 changes
-        # nothing. A warning that fires on the harmless case teaches the
-        # reader to ignore it.
-        level = var.params.get("level")
-        if not isinstance(level, (int, float)) or abs(level) <= 1:
-            continue
-        warnings.append(
-            f"series '{var.name}' has both 'generate: {var.generate}' "
-            f"(level {level}) and 'counts:', so its own base is added to "
-            f"its drivers' contributions without being standardized. The "
-            f"drivers contribute about ±1 each, so this base will dominate "
-            f"them and pin the rate near its ceiling. Drop 'generate:' to "
-            f"let the drivers shape it, or keep the base near zero."
-        )
-
-    # A fixed source_location feeds ONE real series to every output location
-    # — a likely surprise with several locations.
-    if len(config.locations) > 1:
-        for var in config.series:
-            if var.generate == "from_csv" and var.params.get("source_location"):
-                warnings.append(
-                    f"series '{var.name}' uses from_csv with a fixed "
-                    f"source_location '{var.params['source_location']}', but the "
-                    f"scenario has {len(config.locations)} locations; every "
-                    f"location will get the same real series."
-                )
-
-    return warnings

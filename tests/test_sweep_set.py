@@ -16,7 +16,7 @@ import pandas as pd
 import pytest
 import yaml
 
-from dsl.cli import main
+from dsl.cli.main import main
 
 # Two combinations, from the example the fold tests use, so a sweep of it
 # exercises split/folds output as well as the CSV.
@@ -109,7 +109,7 @@ def test_output_of_a_previous_run_is_not_foreign(tmp_path):
     """Every name the tool itself writes must still be cleanable, or
     re-running into a used folder would refuse instead of refreshing.
     """
-    from dsl._run import _foreign_entries
+    from dsl.cli.run import _foreign_entries
 
     out = tmp_path / "out"
     out.mkdir()
@@ -132,7 +132,7 @@ def test_another_scenarios_run_is_foreign_without_a_sweep_index(tmp_path):
     """The same leftover directory, in a folder no sweep built: this is
     `out/`, where `dsl run` auto-names every run, so those directories are
     other scenarios' datasets rather than a set's own leftovers."""
-    from dsl._run import _foreign_entries
+    from dsl.cli.run import _foreign_entries
 
     out = tmp_path / "out"
     out.mkdir()
@@ -159,7 +159,7 @@ def test_stale_run_folders_are_cleared(tmp_path):
 def test_a_failed_run_keeps_the_previous_set(tmp_path, monkeypatch):
     """The cleanup ran before the first run succeeded, so a set that
     failed part-way had already deleted the results it was replacing."""
-    import dsl._run as run_module
+    import dsl.cli.run as run_module
 
     out = tmp_path / "out"
     assert main(["run", _sweep_scenario(tmp_path, (42, 43, 44)), "-o", str(out)]) == 0
@@ -180,7 +180,7 @@ def test_a_failed_run_never_mixes_two_sets(tmp_path):
     first run among an older set's remaining ones — a folder that still
     looks like one valid set, with two generations in it. The set is built
     aside and swapped in only once it is complete."""
-    import dsl._run as run_module
+    import dsl.cli.run as run_module
 
     out = tmp_path / "out"
     wide = _sweep_scenario(tmp_path, range(42, 47))

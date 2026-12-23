@@ -4,8 +4,8 @@ import json
 import pytest
 import yaml
 
-from dsl import _chap
-from dsl.cli import main
+from dsl.cli import chap as chap_module
+from dsl.cli.main import main
 
 
 def _scenario(folder, ratio=(1.0, 3.0), lag=2, horizon=4):
@@ -54,12 +54,12 @@ def chap(tmp_path, monkeypatch):
         return {"a": [100.0, 200.0 if csv.parent.name == "A" else 100.0, 100.0, 100.0]}
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(_chap, "forecast", forecast)
-    monkeypatch.setattr(_chap, "run_all", lambda jobs, par: sum(
-        _chap._safe(job)[2].startswith("FAILED") for job in jobs))
-    monkeypatch.setattr(_chap.shutil, "which", lambda name: name)
-    monkeypatch.setattr(_chap.importlib.util, "find_spec", lambda name: name)
-    monkeypatch.setattr(_chap, "_output", lambda *command: None)
+    monkeypatch.setattr(chap_module, "forecast", forecast)
+    monkeypatch.setattr(chap_module, "run_all", lambda jobs, par: sum(
+        chap_module._safe(job)[2].startswith("FAILED") for job in jobs))
+    monkeypatch.setattr(chap_module.shutil, "which", lambda name: name)
+    monkeypatch.setattr(chap_module.importlib.util, "find_spec", lambda name: name)
+    monkeypatch.setattr(chap_module, "_output", lambda *command: None)
     (tmp_path / "model").mkdir()
     (tmp_path / "models.yaml").write_text(yaml.safe_dump({"m": {"path": str(tmp_path / "model")}}))
     return calls

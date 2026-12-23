@@ -6,8 +6,9 @@ import pandas as pd
 import pytest
 import yaml
 
-from dsl.cli import main
-from dsl.core.config.schema import parse_config, validate_scenario
+from dsl.cli.main import main
+from dsl.core.config.scenario_warnings import validate_scenario
+from dsl.core.config.schema import parse_config
 from dsl.core.pipeline.engine import run
 from dsl.core.pipeline.probe import write_probes
 

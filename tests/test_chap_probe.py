@@ -5,9 +5,9 @@ import pandas as pd
 import pytest
 import yaml
 
-from dsl import _chap as chap_probe
-from dsl._chap import summarise, table
-from dsl.cli import main
+from dsl.cli import chap as chap_probe
+from dsl.cli.chap import summarise, table
+from dsl.cli.main import main
 
 
 def _answer(dataset, reported, truth, probe="t"):

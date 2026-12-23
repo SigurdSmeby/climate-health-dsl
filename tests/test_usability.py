@@ -4,7 +4,7 @@ TDD: written before the CLI changes.
 """
 import yaml
 
-from dsl.cli import main
+from dsl.cli.main import main
 
 
 def write_scenario(tmp_path, data):
@@ -151,7 +151,7 @@ def _option_lines() -> list[int]:
     Returns:
         Line indices into STARTER_TEMPLATE.splitlines(), in file order.
     """
-    from dsl._output import STARTER_TEMPLATE
+    from dsl.cli.output import STARTER_TEMPLATE
 
     return [
         i
@@ -173,7 +173,7 @@ def _uncomment_starter(only: "list[int] | None" = None) -> str:
     Returns:
         The starter text with its option lines enabled.
     """
-    from dsl._output import STARTER_TEMPLATE
+    from dsl.cli.output import STARTER_TEMPLATE
 
     wanted = _option_lines() if only is None else list(only)
     lines = [
@@ -216,7 +216,7 @@ def test_each_standalone_option_works_by_itself():
     import yaml
     from pydantic import ValidationError
 
-    from dsl._output import STARTER_TEMPLATE
+    from dsl.cli.output import STARTER_TEMPLATE
     from dsl.core.config.schema import parse_config
 
     lines = STARTER_TEMPLATE.splitlines()
@@ -242,7 +242,7 @@ def test_grouped_options_are_the_ones_the_starter_says_to_group():
     """
     import yaml
 
-    from dsl._output import STARTER_TEMPLATE
+    from dsl.cli.output import STARTER_TEMPLATE
     from dsl.core.config.schema import parse_config
 
     lines = STARTER_TEMPLATE.splitlines()
@@ -269,7 +269,7 @@ def test_the_starter_threshold_actually_bites():
     import numpy as np
     import yaml
 
-    from dsl._output import STARTER_TEMPLATE
+    from dsl.cli.output import STARTER_TEMPLATE
     from dsl.core.config.schema import parse_config
     from dsl.core.pipeline.engine import run
 
@@ -321,7 +321,7 @@ def test_the_tutorial_shows_the_starter_s_own_transforms_line():
     """
     import pathlib
 
-    from dsl._output import STARTER_TEMPLATE
+    from dsl.cli.output import STARTER_TEMPLATE
 
     lines = STARTER_TEMPLATE.splitlines()
     starter = next(
@@ -348,7 +348,7 @@ def test_the_file_dsl_new_writes_follows_the_same_rule(tmp_path):
     """
     import yaml
 
-    from dsl._output import _write_starter
+    from dsl.cli.output import _write_starter
     from dsl.core.config.schema import parse_config
     from dsl.core.pipeline.engine import run
 
@@ -417,7 +417,7 @@ def test_the_starter_labels_what_it_measures():
     """
     import yaml
 
-    from dsl._output import STARTER_TEMPLATE
+    from dsl.cli.output import STARTER_TEMPLATE
     from dsl.core.config.schema import parse_config
 
     config = parse_config(yaml.safe_load(_uncomment_starter()))

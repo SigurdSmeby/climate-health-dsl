@@ -9,13 +9,13 @@
 
     uv run tools/chap_probe.py data/ --models models.yaml [--only ewars,linear] [--par 8]
 
-uv fetches what is needed to read CHAP's answers. The code is in src/dsl/_chap.py.
+uv fetches what is needed to read CHAP's answers. The code is in src/dsl/cli/chap.py.
 """
 import argparse
 import sys
 from pathlib import Path
 
-from dsl._chap import add_arguments, ask, load_models
+from dsl.cli.chap import add_arguments, ask, load_models
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])

@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from dsl._presets import PRESETS_DIR
+from dsl.cli.presets import PRESETS_DIR
 
 # The starter scenario `dsl new` writes for the user to edit. Two climate
 # drivers, a counted disease and a split, so a first run produces everything
@@ -113,7 +113,7 @@ series:
 
 
 # The plot formats --plot-format accepts. Here rather than in cli.py so
-# _run can derive the filenames it owns from the same list, without the
+# run.py can derive the filenames it owns from the same list, without the
 # import going the wrong way round.
 _PLOT_FORMATS = ("html", "png", "svg", "pdf", "jpg", "jpeg")
 
@@ -178,7 +178,7 @@ def _resolve_out_dir(input_path: str, out_arg: str | None) -> Path:
 def _numbered_dir_suffix(entry: Path, prefix: str) -> int | None:
     """The integer suffix of ``entry`` if its name is ``<prefix><digits>``.
 
-    Used by ``_run._scenario_runs`` for ``out/<name>_<N>`` siblings.
+    Used by ``run._scenario_runs`` for ``out/<name>_<N>`` siblings.
 
     Args:
         entry: A candidate directory entry.

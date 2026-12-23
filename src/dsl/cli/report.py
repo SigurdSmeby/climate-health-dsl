@@ -1,6 +1,6 @@
 """The results page `dsl test` writes: one HTML file that shows a whole sweep.
 
-The page is `_report.html` with the numbers put into it. It needs no server
+The page is `report.html` with the numbers put into it. It needs no server
 and no network, so it can be mailed or archived as it is.
 """
 import json
@@ -58,8 +58,8 @@ def write_results_page(data: Path, long: pd.DataFrame, summary: pd.DataFrame) ->
 
     Args:
         data: The folder `dsl run` wrote.
-        long: One row per answer and horizon, from ``_chap.collect``.
-        summary: One row per answer, from ``_chap.summarise``.
+        long: One row per answer and horizon, from ``chap.collect``.
+        summary: One row per answer, from ``chap.summarise``.
 
     Returns:
         The path of the page.
@@ -83,7 +83,7 @@ def write_results_page(data: Path, long: pd.DataFrame, summary: pd.DataFrame) ->
         "title": data.resolve().name, "settings": settings, "answers": answers,
         "worlds": worlds, "periods": periods,
     }, allow_nan=False, separators=(",", ":"))
-    page = Path(__file__).with_name("_report.html").read_text(encoding="utf-8")
+    page = Path(__file__).with_name("report.html").read_text(encoding="utf-8")
     out = data / REPORT_NAME
     # A name holding "</script>" must not end the block it sits in.
     out.write_text(page.replace("__DATA__", content.replace("<", "\\u003c")), encoding="utf-8")

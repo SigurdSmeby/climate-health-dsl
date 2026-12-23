@@ -47,7 +47,7 @@ If a generator plants something at an identifiable period — a seasonal peak, a
 
 Note the auto-import loop skips modules whose name starts with `_`, so a scratch file is ignored until renamed.
 
-The only core file ever edited after the initial build is `src/dsl/core/config/schema.py`, and only for a genuinely new top-level concept (a new series field, a new global setting) — with schema tests in the same commit.
+The only core files meant to grow are in `src/dsl/core/config/`: `schema.py` (`events.py` for events) for a genuinely new concept, such as a new series field or global setting, and `scenario_warnings.py` for a new warning. Add tests in the same commit.
 
 See the [reference](REFERENCE.md#generators) for the full list of built-in generators, transforms and emitters to use as more examples, and [CODE_STYLE_GUIDE.md](CODE_STYLE_GUIDE.md) for the docstring/comment conventions new code should follow.
 

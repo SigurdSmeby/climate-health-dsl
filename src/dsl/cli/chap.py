@@ -55,7 +55,7 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from dsl._report import write_results_page
+from dsl.cli.report import write_results_page
 
 
 def model_path(model: dict) -> str:

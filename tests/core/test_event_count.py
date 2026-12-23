@@ -6,7 +6,8 @@ while each event keeps exactly the effect the scenario declares.
 import numpy as np
 import pytest
 
-from dsl.core.config.schema import EventSpec, parse_config
+from dsl.core.config.events import EventSpec
+from dsl.core.config.schema import parse_config
 from dsl.core.pipeline.engine import run
 
 
@@ -171,7 +172,7 @@ def test_negative_or_fractional_delay_is_refused():
 
 
 def test_a_series_linked_only_by_a_shared_event_is_not_called_unused():
-    from dsl.core.config.schema import validate_scenario
+    from dsl.core.config.scenario_warnings import validate_scenario
 
     config = parse_config({
         "seed": 1, "period": "monthly", "n_total": 24,
@@ -256,7 +257,7 @@ def test_count_with_at_fires_at_those_periods_plus_count_more():
 
 
 def test_two_ratio_sweeps_are_named_by_what_they_belong_to():
-    from dsl._sweep import expand_sweeps
+    from dsl.cli.sweep import expand_sweeps
 
     data = _effect_scenario({"sweep": [1, 3]})
     data["events"]["topp"] = {"at": [5]}

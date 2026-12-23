@@ -13,21 +13,23 @@ exit code BEFORE anything is generated; warnings are printed to stderr
 (prefixed ``warning:``) and the run proceeds.
 
 The implementation is split across a few internal modules:
-``_scenario.py`` (load/parse/validate), ``_run.py`` (execute: once,
-sweeps, watch), ``_check.py`` (check and test), ``_chap.py`` (ask models), and ``_output.py`` (output directory + starter
+``scenario.py`` (load/parse/validate), ``run.py`` (execute: once,
+sweeps), ``watch.py`` (run again on save), ``check.py`` (check and test),
+``chap.py`` (ask models), and ``output.py`` (output directory + starter
 template). This file owns only argument parsing and dispatch.
 """
 import argparse
 import sys
 from pathlib import Path
 
-from dsl._chap import add_arguments
-from dsl._check import check, test
-from dsl._output import _PLOT_FORMATS, _resolve_out_dir, _write_starter
-from dsl._presets import available
-from dsl._run import _prompt_continue, _run_once, _run_sweep, _watch_loop
-from dsl._scenario import _load_scenario_dict
-from dsl._sweep import has_sweep
+from dsl.cli.chap import add_arguments
+from dsl.cli.check import check, test
+from dsl.cli.output import _PLOT_FORMATS, _resolve_out_dir, _write_starter
+from dsl.cli.presets import available
+from dsl.cli.run import _prompt_continue, _run_once, _run_sweep
+from dsl.cli.scenario import _load_scenario_dict
+from dsl.cli.sweep import has_sweep
+from dsl.cli.watch import _watch_loop
 
 
 def _positive_int(text: str) -> int:
@@ -82,24 +84,8 @@ def _list_blocks() -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Entry point for the console script.
-
-    ``argv`` defaults to the real command line; tests pass a list instead
-    so they can invoke the CLI in-process.
-
-    Args:
-        argv: Command-line arguments (defaults to sys.argv[1:]).
-
-    Returns:
-        Exit code: 0 on success, 1 on error.
-    """
-    parser = argparse.ArgumentParser(
-        prog="dsl",
-        description="Generate a synthetic climate-health dataset from a YAML scenario.",
-    )
-    subparsers = parser.add_subparsers(dest="command", required=True)
-
+def _add_new(subparsers) -> None:
+    """The options of ``dsl new``."""
     new_parser = subparsers.add_parser(
         "new", help="write a commented starter scenario to edit"
     )
@@ -124,10 +110,9 @@ def main(argv: list[str] | None = None) -> int:
         help="overwrite the file if it already exists",
     )
 
-    subparsers.add_parser(
-        "list", help="list the registered generators and transforms"
-    )
 
+def _add_run(subparsers) -> None:
+    """The options of ``dsl run``."""
     run_parser = subparsers.add_parser("run", help="run a scenario file")
     run_parser.add_argument(
         "scenario",
@@ -184,11 +169,18 @@ def main(argv: list[str] | None = None) -> int:
             "without it such a run is refused"
         ),
     )
+
+
+def _add_check(subparsers) -> None:
+    """The options of ``dsl check``."""
     check_parser = subparsers.add_parser(
         "check", help="show what a scenario would plant, without writing data"
     )
     check_parser.add_argument("scenario", help="path to a scenario YAML file")
 
+
+def _add_test(subparsers) -> None:
+    """The options of ``dsl test``."""
     test_parser = subparsers.add_parser(
         "test", help="generate the data, ask CHAP models the probes, print the scores"
     )
@@ -210,7 +202,38 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="generate even if it deletes saved model answers",
     )
-    args = parser.parse_args(argv)
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    """Every command and its options, in the order --help lists them."""
+    parser = argparse.ArgumentParser(
+        prog="dsl",
+        description="Generate a synthetic climate-health dataset from a YAML scenario.",
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    _add_new(subparsers)
+    subparsers.add_parser(
+        "list", help="list the registered generators and transforms"
+    )
+    _add_run(subparsers)
+    _add_check(subparsers)
+    _add_test(subparsers)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Entry point for the console script.
+
+    ``argv`` defaults to the real command line; tests pass a list instead
+    so they can invoke the CLI in-process.
+
+    Args:
+        argv: Command-line arguments (defaults to sys.argv[1:]).
+
+    Returns:
+        Exit code: 0 on success, 1 on error.
+    """
+    args = _build_parser().parse_args(argv)
 
     if args.command == "new":
         path = args.path or f"{args.template or 'scenario'}.yaml"
@@ -257,7 +280,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
 
-# Allows `python -m dsl.cli` / `python src/dsl/cli.py` during development;
+# Allows `python -m dsl.cli.main` during development;
 # the installed `dsl` command calls main() via the pyproject entry point.
 if __name__ == "__main__":
     sys.exit(main())

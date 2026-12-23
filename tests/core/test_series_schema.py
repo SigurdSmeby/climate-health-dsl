@@ -522,7 +522,7 @@ def test_location_population_may_be_a_generator():
 
 
 def _warnings_for(generate: str, start: str = "2000-07") -> list[str]:
-    from dsl.core.config.schema import validate_scenario
+    from dsl.core.config.scenario_warnings import validate_scenario
 
     config = parse_config(
         {
@@ -597,61 +597,12 @@ def test_a_transform_param_typo_names_the_series_and_transform():
         run(config)
 
 
-@pytest.mark.parametrize("bad", [2.7, True, -5])
-def test_a_period_count_must_be_a_whole_number_of_periods(bad):
-    """`n: 2.7` reached numpy as a slice index and failed there with
-    "slice indices must be integers" — true, but naming neither the
-    transform nor the scenario. `True` is an int in Python, so it would
-    silently have meant 1."""
-    with pytest.raises(ValidationError, match="'n'"):
-        parse_config(
-            make_config_dict(
-                series=[
-                    series_dict("rain", generate="flat", params={"level": 5.0}),
-                    series_dict(
-                        "cases",
-                        counts={},
-                        depends_on=[
-                            {
-                                "series": "rain",
-                                "lag": 1,
-                                "transforms": [{"name": "lag", "params": {"n": bad}}],
-                            }
-                        ],
-                    ),
-                ]
-            )
-        )
-
-
-def test_a_whole_number_period_count_is_still_accepted():
-    """The guard must not reject the ordinary case."""
-    parse_config(
-        make_config_dict(
-            series=[
-                series_dict("rain", generate="flat", params={"level": 5.0}),
-                series_dict(
-                    "cases",
-                    counts={},
-                    depends_on=[
-                        {
-                            "series": "rain",
-                            "lag": 1,
-                            "transforms": [{"name": "lag", "params": {"n": 2}}],
-                        }
-                    ],
-                ),
-            ]
-        )
-    )
-
-
 def test_a_weight_zero_parent_does_not_count_towards_the_warm_up():
     """build_signal skips a weight-0 parent outright, so it blanks nothing.
     Counting its lag made a decoy warn about folds it cannot affect."""
     import numpy as np
 
-    from dsl.core.config.schema import validate_scenario
+    from dsl.core.config.scenario_warnings import validate_scenario
     from dsl.core.pipeline.engine import run
 
     def built(weight):

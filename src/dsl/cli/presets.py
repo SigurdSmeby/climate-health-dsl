@@ -21,7 +21,7 @@ from dsl.core.config.loader import load_yaml
 
 PRESET_KEY = "preset"
 
-PRESETS_DIR = Path(__file__).parent / "presets"
+PRESETS_DIR = Path(__file__).parent.parent / "presets"
 
 # What identifies an entry in a list of mappings, in priority order:
 # `series:` entries carry a name, `depends_on:` entries point at a series.
