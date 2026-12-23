@@ -33,7 +33,9 @@ def _generate(scenario: str, out_dir: Path, discard_answers: bool = False) -> in
         return 1
     with contextlib.redirect_stdout(io.StringIO()):
         if not swept:
-            return _run_once(scenario, out_dir, False, discard_answers=discard_answers)
+            return _run_once(
+                scenario, out_dir, False, "html", discard_answers=discard_answers
+            )
         return _run_sweep(
             argparse.Namespace(
                 scenario=scenario, plot=False, plot_format="html", watch=False,

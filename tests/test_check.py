@@ -88,3 +88,28 @@ def test_test_will_not_replace_answers_to_a_changed_scenario(tmp_path, chap, cap
     _scenario(tmp_path, lag=1)
     assert main(command) == 1 and len(chap) == 8
     assert "--discard-answers" in capsys.readouterr().err
+
+
+def _without_a_sweep(folder):
+    path = _scenario(folder)
+    raw = yaml.safe_load(path.read_text())
+    raw["seed"] = 1
+    raw["series"][1]["depends_on"][0]["effect"]["ratio"] = 3.0
+    path.write_text(yaml.safe_dump(raw))
+    return path
+
+
+def test_check_takes_a_scenario_without_a_sweep(tmp_path, capsys):
+    assert main(["check", str(_without_a_sweep(tmp_path))]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("1 dataset\n") and "3.00x cases, 2 periods after" in out
+    assert main(["check", "examples/minimal.yaml"]) == 0
+    assert "No probes" in capsys.readouterr().out
+
+
+def test_test_takes_a_scenario_without_a_sweep(tmp_path, chap, capsys):
+    command = ["test", str(_without_a_sweep(tmp_path)), "--models", "models.yaml"]
+    assert main(command) == 0 and len(chap) == 2           # one dataset, A and B
+    assert "3.00x" in capsys.readouterr().out
+    assert (tmp_path / "out/rain/results.html").exists()
+    assert main(command) == 0 and len(chap) == 2           # nothing asked again
