@@ -87,7 +87,7 @@ Four scenarios, each showing one thing:
 
 ## Development
 
-`uv run pytest` (833 tests) covers determinism, ground-truth recovery,
+`uv run pytest` covers determinism, ground-truth recovery,
 validation and the full CLI. `uv run ruff check .` lints. Add tests with every
 feature, in the same commit; commits follow
 [Conventional Commits](https://www.conventionalcommits.org).

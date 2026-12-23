@@ -620,39 +620,18 @@ class TransformSpec(BaseModel):
 
     @model_validator(mode="after")
     def _check_period_counts(self) -> "TransformSpec":
-        """Check the lag transforms' period counts are usable.
+        """Check that ``distributed_lag`` got a list of weights.
 
-        Scoped to the transforms whose params this module already reads by
-        name in ``_transform_lag``; `n` and `weights` mean something
-        specific there, and nothing is assumed about what they mean to a
-        transform registered elsewhere.
-
-        A float `n` otherwise reaches numpy as a slice index and fails with
-        "slice indices must be integers" — true, but naming neither the
-        transform nor the scenario. Booleans are ints in Python, so
-        `n: true` would silently mean 1, and a non-sized `weights` raises
-        TypeError from inside this validator, which pydantic does not turn
-        into a ValidationError.
+        Scoped to the one transform whose params this module reads by name,
+        in ``_transform_lag``. A non-sized `weights` would raise TypeError
+        there, which pydantic does not turn into a ValidationError.
 
         Returns:
             self, unchanged, if the params are usable.
 
         Errors Caught (raised to caller):
-            ValueError: If a period count is not a non-negative whole
-                number, or `weights` is not a list.
+            ValueError: If `weights` is not a list.
         """
-        if self.name == "lag" and "n" in self.params:
-            n = self.params["n"]
-            if isinstance(n, bool) or not isinstance(n, int):
-                raise ValueError(
-                    f"transform '{self.name}' needs 'n' to be a whole number "
-                    f"of periods, got {n!r}."
-                )
-            if n < 0:
-                raise ValueError(
-                    f"transform '{self.name}' needs 'n' to be 0 or more, "
-                    f"got {n}."
-                )
         if self.name == "distributed_lag" and self.params.get("weights") is not None:
             weights = self.params["weights"]
             if not isinstance(weights, (list, tuple)):
@@ -1420,8 +1399,8 @@ class ScenarioConfig(BaseModel):
 def _transform_lag(transforms: "list[TransformSpec]") -> int:
     """Sum the extra warm-up periods a dependency's transforms add.
 
-    ponytail: knows 'lag' and 'distributed_lag' by name; grow a
-    Transform.warmup API if a third lag-adding transform appears.
+    ponytail: knows 'distributed_lag' by name; grow a Transform.warmup API
+    if a second lag-adding transform appears.
 
     Args:
         transforms: The dependency's transforms list, in application order.
@@ -1432,9 +1411,7 @@ def _transform_lag(transforms: "list[TransformSpec]") -> int:
     """
     extra = 0
     for tf in transforms:
-        if tf.name == "lag":
-            extra += int(tf.params.get("n", 0) or 0)
-        elif tf.name == "distributed_lag":
+        if tf.name == "distributed_lag":
             weights = tf.params.get("weights") or []
             extra += max(len(weights) - 1, 0)
     return extra
@@ -1445,7 +1422,7 @@ def _effect_delays(config: "ScenarioConfig", event: str) -> set[int]:
 
     Follows the event through the series that react to it and everything that
     depends on them. A control (weight 0, ratio 1) moves nothing, so it adds
-    no delay. Transforms other than the lag ones are taken as immediate.
+    no delay. Transforms other than ``distributed_lag`` are taken as immediate.
     """
     by_name = {spec.name: spec for spec in config.series}
     reached: dict[str, set[int]] = {}
@@ -1465,9 +1442,7 @@ def _effect_delays(config: "ScenarioConfig", event: str) -> set[int]:
             lags = {dep.lag}
             for tf in dep.transforms:
                 steps = [0]
-                if tf.name == "lag":
-                    steps = [int(tf.params.get("n", 0) or 0)]
-                elif tf.name == "distributed_lag":
+                if tf.name == "distributed_lag":
                     steps = [i for i, w in enumerate(tf.params.get("weights") or []) if w]
                 lags = {a + b for a in lags for b in steps}
             delays |= {a + b for a in reached[dep.series] for b in lags}
@@ -1664,8 +1639,8 @@ def validate_scenario(config: ScenarioConfig) -> list[str]:
     for var in config.series:
         if var.counts is None or var.generate is None or not var.depends_on:
             continue
-        # Only when the base is big enough to matter. Standardized parents
-        # contribute roughly ±1, so a base of that order rides along with
+        # Only when the base is big enough to matter. Parents with
+        # `standardize: true` contribute roughly ±1, so a base of that order rides along with
         # them; measured, a flat level of 5 already collapses the case
         # range from 19,179 wide to 1,507, while a level of 0 changes
         # nothing. A warning that fires on the harmless case teaches the
@@ -1676,9 +1651,9 @@ def validate_scenario(config: ScenarioConfig) -> list[str]:
         warnings.append(
             f"series '{var.name}' has both 'generate: {var.generate}' "
             f"(level {level}) and 'counts:', so its own base is added to "
-            f"its drivers' contributions without being standardized. The "
-            f"drivers contribute about ±1 each, so this base will dominate "
-            f"them and pin the rate near its ceiling. Drop 'generate:' to "
+            f"its drivers' contributions on the logit scale, where a few "
+            f"units are enough to pin the rate near its ceiling or floor "
+            f"and hide what the drivers do. Drop 'generate:' to "
             f"let the drivers shape it, or keep the base near zero."
         )
 

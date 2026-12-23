@@ -771,8 +771,8 @@ def test_a_counted_series_with_its_own_base_is_warned_about():
         )
 
     with_base = built(generate="flat", params={"level": 50.0})
-    assert any("standardized" in w for w in validate_scenario(with_base))
-    assert not any("standardized" in w for w in validate_scenario(built()))
+    assert any("its own base" in w for w in validate_scenario(with_base))
+    assert not any("its own base" in w for w in validate_scenario(built()))
 
 
 def test_a_harmless_count_base_is_not_warned_about():
@@ -804,9 +804,9 @@ def test_a_harmless_count_base_is_not_warned_about():
 
     for harmless in (0.0, 0.5, 1.0):
         assert not [
-            w for w in validate_scenario(built(harmless)) if "dominate" in w
+            w for w in validate_scenario(built(harmless)) if "its own base" in w
         ], harmless
     for swamping in (2.0, 50.0):
         assert [
-            w for w in validate_scenario(built(swamping)) if "dominate" in w
+            w for w in validate_scenario(built(swamping)) if "its own base" in w
         ], swamping
