@@ -507,3 +507,19 @@ def test_a_decimal_range_that_lands_exactly_does_not_warn(capsys):
     runs = expand_sweeps({"weight": {SWEEP_KEY: {"from": 0.0, "to": 0.3, "step": 0.1}}})
     assert len(runs) == 4
     assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize("scenario", [
+    {"weight": {SWEEP_KEY: {"from": 0, "to": 1, "step": 1e-6}}},
+    {"weight": {SWEEP_KEY: {"from": -1e308, "to": 1e308, "step": 1e-308}}},
+    {"a": {SWEEP_KEY: {"from": 1, "to": 101}}, "b": {SWEEP_KEY: {"from": 1, "to": 100}}},
+])
+def test_a_sweep_too_large_to_be_meant_is_refused(scenario):
+    with pytest.raises(ValueError, match="the most one scenario may make is 10,000"):
+        expand_sweeps(scenario)
+
+
+def test_a_sweep_at_the_limit_still_runs():
+    assert len(expand_sweeps({
+        "a": {SWEEP_KEY: {"from": 1, "to": 100}}, "b": {SWEEP_KEY: {"from": 1, "to": 100}},
+    })) == 10_000

@@ -277,10 +277,62 @@ def test_the_messages_name_where_the_files_actually_are(tmp_path, capsys):
             assert named.exists(), f"named a path that does not exist: {named}"
 
 
-def test_the_new_set_lands_before_the_old_one_is_removed(tmp_path):
-    """A true atomic swap would need to exchange two directories, which no
-    portable call offers. Moving each new run into place first means a kill
-    partway leaves complete runs rather than a gap."""
+def _files(out) -> dict:
+    return {p.relative_to(out): p.read_bytes() for p in out.rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("fails_at", range(1, 7))
+def test_a_failed_swap_leaves_the_old_set_as_it_was(
+    tmp_path, capsys, monkeypatch, fails_at
+):
+    """Three old entries move out and three new ones in; whichever move
+    fails, no dataset or saved answer may be lost."""
+    out = tmp_path / "out"
+    assert main(["run", _sweep_scenario(tmp_path), "-o", str(out)]) == 0
+    before = _files(out)
+    rename, calls = Path.rename, []
+
+    def flaky(self, target):
+        if ".partial" in (self.parent.name, Path(target).parent.name) or (
+            ".replaced" in (self.parent.name, Path(target).parent.name)
+        ):
+            calls.append(self)
+            if len(calls) == fails_at:
+                raise PermissionError(13, "Permission denied")
+        return rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", flaky)
+    new = _sweep_scenario(tmp_path, (43, 44), "new.yaml")
+    assert main(["run", new, "-o", str(out)]) == 1
+    assert "error: could not write to" in capsys.readouterr().err
+    assert _files(out) == before
+
+
+def test_results_left_by_a_killed_swap_are_not_deleted(tmp_path, capsys):
+    out = tmp_path / "out"
+    (out / ".replaced" / "seed_42").mkdir(parents=True)
+    assert main(["run", _sweep_scenario(tmp_path), "-o", str(out)]) == 1
+    assert ".replaced" in capsys.readouterr().err
+    assert (out / ".replaced" / "seed_42").is_dir()
+
+
+def test_an_output_folder_that_is_a_file_is_a_clean_error(tmp_path, capsys):
+    out = tmp_path / "out"
+    out.write_text("")
+    assert main(["run", _sweep_scenario(tmp_path), "-o", str(out)]) == 1
+    assert "error: could not write to" in capsys.readouterr().err
+
+
+def test_a_plain_run_removes_the_index_of_an_earlier_sweep(tmp_path):
+    out = tmp_path / "out"
+    assert main(["run", _sweep_scenario(tmp_path), "-o", str(out)]) == 0
+    assert main(["run", "examples/minimal.yaml", "-o", str(out)]) == 0
+    assert not (out / "sweep.json").exists()
+    assert (out / "simulated_data.csv").is_file()
+    assert _run_dirs(out) == _labels((42, 43))
+
+
+def test_a_narrower_sweep_replaces_a_wider_one(tmp_path):
     out = tmp_path / "out"
     assert main(["run", _sweep_scenario(tmp_path, range(42, 46)), "-o", str(out)]) == 0
     assert main([

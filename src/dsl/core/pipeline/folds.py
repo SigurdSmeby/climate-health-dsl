@@ -188,6 +188,8 @@ def render_markdown(report: dict) -> str:
             "- **test** — in the periods it is scored on. A fold can only "
             + "measure a feature its test half actually contains, so a `0` "
             + "here means that fold says nothing about it.",
+            "- One that lasts several periods and crosses the split counts "
+            + "on both sides.",
             "",
             header,
             "|---|" + "---|" * (2 * len(kinds)),
@@ -369,13 +371,20 @@ def _side(
         # location that drew it.
         if event["location"] is not None and event["location"] not in locations:
             continue
-        if event["index"] in wanted:
+        # An outbreak lasting past the split is on both sides: a test half it
+        # reaches into can measure it. Named by its first period on this side.
+        start = event["index"]
+        here = next(
+            (p for p in range(start, start + event.get("duration", 1)) if p in wanted),
+            None,
+        )
+        if here is not None:
             # Keyed by origin as well as name: a regional event and a
             # generator's per-location feature are counted by incompatible
             # rules (once, versus once per place), so an event named after
             # the generator beside it must not land in the same bucket.
             kind = _kind_label(event, collisions)
-            counted[event["series"]][kind].append(labels[event["index"]])
+            counted[event["series"]][kind].append(labels[here])
             if event["location"] is not None:
                 places[event["series"]][kind].add(event["location"])
 

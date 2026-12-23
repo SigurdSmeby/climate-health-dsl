@@ -31,6 +31,20 @@ _RANGE_KEYS = {"from", "to", "step"}
 # hit exactly: (0.3 - 0) / 0.1 is 2.9999…, not 3.
 _TOLERANCE = 1e-9
 
+# More than anyone means to run; past this it is a mistyped step.
+MAX_RUNS = 10_000
+
+
+def _check_size(count: float, where: str) -> None:
+    """Refuse a sweep too large to be meant, before anything is built."""
+    if count > MAX_RUNS:
+        shown = f"{count:,.0f}" if count < 1e15 else "far too many"
+        raise ValueError(
+            f"the sweep on {where} makes {shown} datasets, and the most one "
+            f"scenario may make is {MAX_RUNS:,}. Check 'step', or split the "
+            f"study into several files."
+        )
+
 
 def _number(value: Any, where: str, what: str) -> int | float:
     """``value`` as a number, or a clean error naming where it came from.
@@ -139,7 +153,10 @@ def _values(spec: Any, where: str) -> list:
     # makes that true for decimals too — (0.3 - 0) / 0.1 is 2.9999…, so
     # truncating alone dropped the endpoint. Values are built by
     # multiplying rather than accumulating, so a float step does not drift.
-    count = int((stop - start) / step + _TOLERANCE) + 1
+    # Checked as a float: finite ends can still give an infinite count.
+    steps = (stop - start) / step + _TOLERANCE
+    _check_size(steps, f"'{where}'")
+    count = int(steps) + 1
     values = [start + i * step for i in range(count)]
 
     # Stopping below 'to' is correct and tested — it works like range() —
@@ -314,13 +331,18 @@ def expand_sweeps(scenario: dict) -> list[tuple[str, dict, dict]]:
         in document order, labelled ``spike_height_10__lag_1``.
 
     Errors Caught (raised to caller):
-        ValueError: If a sweep spec is malformed (see ``_values``).
+        ValueError: If a sweep spec is malformed (see ``_values``), or the
+            combinations are more than ``MAX_RUNS``.
     """
     sweeps = _find(scenario, ())
     if not sweeps:
         return [("", scenario, {})]
 
     parts = _label_parts(sweeps)
+    _check_size(
+        math.prod(len(values) for _, _, values, _ in sweeps),
+        " x ".join(f"'{part}'" for part in parts),
+    )
     runs = []
     for combination in itertools.product(*(values for _, _, values, _ in sweeps)):
         variant = _replace(scenario, [
