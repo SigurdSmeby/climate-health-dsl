@@ -1,6 +1,6 @@
-# How to: extend the DSL
+# Add your own code
 
-Task-oriented guides. Looking for what a field does instead? See the [reference](REFERENCE.md). New to the DSL? Start with the [tutorial](TUTORIAL.md).
+Task-oriented guides. Looking for what a field does instead? See [All fields and commands](ALL_FIELDS_AND_COMMANDS.md). New to the DSL? Start with [Make a dataset](2_MAKE_A_DATASET.md).
 
 ## Add a new generator, transform or emitter
 
@@ -15,7 +15,7 @@ series:
     params: { mean: 12, amplitude: 4 }
 ```
 
-And a whole *scenario* you keep retyping is a [preset](REFERENCE.md#presets-start-from-a-scenario-write-only-the-difference) — a plain scenario YAML dropped in `src/dsl/presets/`, usable as `preset: <filename>` with no code and no registration. `dsl list` picks it up automatically.
+And a whole *scenario* you keep retyping is a [preset](ALL_FIELDS_AND_COMMANDS.md#presets-start-from-a-scenario-write-only-the-difference) — a plain scenario YAML dropped in `src/dsl/presets/`, usable as `preset: <filename>` with no code and no registration. `dsl list` picks it up automatically.
 
 A new *shape* is one new file in `src/dsl/generators/`:
 
@@ -49,7 +49,7 @@ Note the auto-import loop skips modules whose name starts with `_`, so a scratch
 
 The only core files meant to grow are in `src/dsl/core/config/`: `schema.py` (`events.py` for events) for a genuinely new concept, such as a new series field or global setting, and `scenario_warnings.py` for a new warning. Add tests in the same commit.
 
-See the [reference](REFERENCE.md#generators) for the full list of built-in generators, transforms and emitters to use as more examples, and [CODE_STYLE_GUIDE.md](CODE_STYLE_GUIDE.md) for the docstring/comment conventions new code should follow.
+See [All fields and commands](ALL_FIELDS_AND_COMMANDS.md#generators) for the full list of built-in generators, transforms and emitters to use as more examples, and [CODE_STYLE_GUIDE.md](CODE_STYLE_GUIDE.md) for the docstring/comment conventions new code should follow.
 
 ## Add a preset
 
@@ -62,6 +62,6 @@ Two things to check before adding one:
 
 ## See also
 
-- **[Reference](REFERENCE.md)** — every built-in generator, transform and emitter, as examples.
-- **[Concepts](CONCEPTS.md)** — how a transform's output feeds into the disease model.
-- **[Tutorial](TUTORIAL.md)** — a hands-on walkthrough if you're starting out.
+- **[All fields and commands](ALL_FIELDS_AND_COMMANDS.md)** — every built-in generator, transform and emitter, as examples.
+- **[How it works](HOW_IT_WORKS.md)** — how a transform's output feeds into the disease model.
+- **[Make a dataset](2_MAKE_A_DATASET.md)** — a hands-on walkthrough if you're starting out.

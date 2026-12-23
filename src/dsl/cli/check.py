@@ -19,6 +19,7 @@ from dsl.cli.chap import ask, load_models
 from dsl.cli.run import _SWEEP_INDEX_NAME, _run_once, _run_sweep
 from dsl.cli.scenario import _load_scenario_dict
 from dsl.cli.sweep import has_sweep
+from dsl.core.config.schema import TransformSpec, _transform_lag
 
 # Below this a probe's truth counts as flat; the same limit as in chap.py.
 _FLAT = 0.01
@@ -74,6 +75,38 @@ def _planted(out_dir: Path) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def _links(out_dir: Path) -> list[str]:
+    """What drives what in a run or sweep, and how many periods later.
+
+    Returns:
+        One line per link, with every delay a sweep gives it.
+        Example: ["rainfall -> disease_cases, 1 or 2 periods later"]
+    """
+    links: dict[str, set[int]] = {}
+    for path in sorted(out_dir.rglob("metadata.json")):
+        for spec in json.loads(path.read_text())["scenario"]["series"]:
+            for event, effect in spec["events"].items():
+                delay = effect["delay"] or 0
+                # A range is drawn per firing, so any delay in it can happen.
+                delays = [delay] if isinstance(delay, int) else range(
+                    int(delay["min"]), int(delay["max"]) + 1)
+                links.setdefault(f"{event} -> {spec['name']}", set()).update(delays)
+            for dep in spec["depends_on"]:
+                if dep["weight"] == 0:
+                    continue  # a decoy or a control: it moves nothing
+                spread = _transform_lag([TransformSpec(**tf) for tf in dep["transforms"]])
+                links.setdefault(f"{dep['series']} -> {spec['name']}", set()).update(
+                    range(dep["lag"], dep["lag"] + spread + 1))
+    lines = []
+    for link, delays in links.items():
+        *most, last = [str(d) for d in sorted(delays)]
+        shown = f"{', '.join(most)} or {last}" if most else last
+        when = "in the same period" if delays == {0} else (
+            f"{shown} period{'' if delays == {1} else 's'} later")
+        lines.append(f"{link}, {when}")
+    return lines
+
+
 def _span(values: pd.Series, form: str) -> str:
     """'3.0', or '2.1-3.4' when the repeats differ."""
     low, high = format(values.min(), form), format(values.max(), form)
@@ -94,7 +127,13 @@ def _describe(out_dir: Path, effects: bool = True) -> str:
         lines = [f"{len(params)} datasets ({counts})"]
     planted = _planted(out_dir)
     if planted.empty:
-        return "\n".join([*lines, "No probes, so there is nothing to ask a model."])
+        if effects:
+            lines += _links(out_dir)
+        lines.append(
+            "No probes, so there is nothing to ask a model. "
+            "To test one, start from: dsl new --template effect"
+        )
+        return "\n".join(lines)
     keys = [c for c in planted if c not in ("seed", "location", "effect", "after")]
     keys = [k for k in keys if k == "probe" or planted[k].nunique() > 1]
     rows = []

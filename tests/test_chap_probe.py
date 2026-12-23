@@ -1,6 +1,7 @@
 """How `dsl test` scores a model's answers against the planted truth."""
 import json
 
+import numpy as np
 import pandas as pd
 import pytest
 import yaml
@@ -155,3 +156,16 @@ def test_the_table_marks_controls_and_counts_only_planted_answers():
     control, planted = table(s).splitlines()[1:]
     assert control.split() == ["m", "1.0", "none", "2.00x", "2.00x", "2.00x", "-"]
     assert planted.split() == ["m", "3.0", "3.00x", "2.00x", "1.00x", "3.00x", "1", "of", "2"]
+
+
+@pytest.mark.parametrize("layout", ["2.6", "2.9"])
+def test_reads_the_forecast_from_old_and_new_chap(layout):
+    xr = pytest.importorskip("xarray")
+    if layout == "2.6":     # one row per month, only the diagonal is filled
+        values, first = np.full((1, 2, 2, 1), np.nan), "time_period"
+        values[0, 0, 0], values[0, 1, 1] = 5, 7
+    else:                   # one row per split
+        values, first = np.array([[[[5.0], [7.0]]]]), "split"
+    forecast = xr.DataArray(values, dims=("location", first, "horizon_distance", "sample"),
+                            coords={"location": ["a"]})
+    assert chap_probe.medians(forecast, 2) == {"a": [5.0, 7.0]}

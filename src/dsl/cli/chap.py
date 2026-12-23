@@ -133,11 +133,23 @@ def forecast(model: dict, csv: Path, drop: int, horizon: int, work: Path) -> dic
     if result.returncode or not (work / "eval.nc").exists():
         raise RuntimeError((result.stdout + result.stderr)[-1500:])
     with xr.open_dataset(work / "eval.nc") as ds:
-        # One split: horizon h exists only in forecast month h, the diagonal.
-        out = {str(loc): [float(np.median(ds.forecast.sel(location=loc).values[h, h]))
-                          for h in range(horizon)] for loc in ds.location.values}
+        out = medians(ds.forecast, horizon)
     shutil.rmtree(work)
     return out
+
+
+def medians(forecast, horizon: int) -> dict[str, list[float]]:
+    """The median forecast per location and horizon, from CHAP's eval file.
+
+    We ask for one split. CHAP 2.6 stores it by month, so horizon h exists only
+    in month h, the diagonal. Newer versions (seen in 2.9) store it by split.
+    """
+    by_split = "split" in forecast.dims
+    first = "split" if by_split else "time_period"
+    return {str(loc): [
+        float(np.median(forecast.sel(location=loc).isel(
+            {first: 0 if by_split else h, "horizon_distance": h})))
+        for h in range(horizon)] for loc in forecast.location.values}
 
 
 def answer(job: tuple[Path, str, dict]) -> tuple[str, str]:

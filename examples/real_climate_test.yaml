@@ -1,0 +1,41 @@
+# A model test on REAL rain. Harder than the templates, on purpose.
+#
+# The templates use dry months and a few clean storms. Here the rain is real:
+# it follows the season, and there are only 30 months to learn from. One extra
+# storm of 200 mm falls in period 29, and the model is asked what it did.
+#
+#   uv run dsl check examples/real_climate_test.yaml
+#   uv run dsl test examples/real_climate_test.yaml --models examples/models.yaml
+#
+# How to read it: look at how far the control spreads. Real rain gives a model
+# far less to go on, so expect a wider spread than in the `effect` template.
+
+period: monthly
+n_total: 36                                  # all the CSV has
+start_period: 2010-01                        # line up with the source data
+seed: { sweep: { from: 0, to: 4 } }          # 5 repeats; use 20 or more in a thesis
+
+# The names match the provinces in the CSV, so each one gets its own rain.
+locations:
+  Bokeo: { population: 206000 }
+  Vientiane[prefecture]: { population: 948000 }
+  Savannakhet: { population: 970000 }
+
+events:
+  storm: { at: [29] }
+
+series:
+  - name: rainfall
+    unit: mm
+    generate: from_csv
+    params: { file: examples/data/laos_subset.csv, column: rainfall }
+    events: { storm: { add: 200 } }          # on top of the rain that really fell
+  - name: disease_cases
+    counts: { median_rate: 0.002, max_rate: 0.3, distribution: negative_binomial, overdispersion: 10 }
+    depends_on:
+      # 200 mm more rain gives twice as many cases, 2 months later. 1.0 = control
+      - { series: rainfall, lag: 2, effect: { ratio: { sweep: [1.0, 2.0] }, per: 200 } }
+
+probes:
+  # Train up to period 29, forecast 30 to 35, with and without the storm.
+  storm: { event: storm, at: 29, horizon: 6 }
