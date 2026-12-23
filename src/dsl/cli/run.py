@@ -2,7 +2,7 @@
 
 This module owns everything that happens after the output directory is
 decided: parse-generate-write one scenario, or run every combination a swept
-scenario stands for into one directory each. ``--watch`` is in ``_watch.py``.
+scenario stands for into one directory each. ``--watch`` is in ``watch.py``.
 """
 import argparse
 import json
@@ -14,15 +14,15 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from dsl import __version__
-from dsl._output import _PLOT_FORMATS, _numbered_dir_suffix, _run_name
-from dsl._report import REPORT_NAME
-from dsl._scenario import (
+from dsl.cli.output import _PLOT_FORMATS, _numbered_dir_suffix, _run_name
+from dsl.cli.report import REPORT_NAME
+from dsl.cli.scenario import (
     _friendly_error,
     _load_and_parse,
     _load_scenario_dict,
     _parse_dict,
 )
-from dsl._sweep import expand_sweeps
+from dsl.cli.sweep import expand_sweeps
 from dsl.core.config.scenario_warnings import validate_scenario
 from dsl.core.config.schema import ScenarioConfig
 from dsl.core.pipeline.dataset_rules import check_dataset

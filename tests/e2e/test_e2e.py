@@ -48,7 +48,7 @@ import pandas as pd
 import pytest
 import yaml
 
-from dsl.cli import main
+from dsl.cli.main import main
 
 CASES_DIR = Path(__file__).parent / "cases"
 CASE_DIRS = sorted(p for p in CASES_DIR.iterdir() if (p / "scenario.yaml").is_file())

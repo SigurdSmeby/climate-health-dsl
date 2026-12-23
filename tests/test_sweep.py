@@ -10,8 +10,8 @@ import json
 import pytest
 import yaml
 
-from dsl._sweep import SWEEP_KEY, expand_sweeps, has_sweep
-from dsl.cli import main
+from dsl.cli.main import main
+from dsl.cli.sweep import SWEEP_KEY, expand_sweeps, has_sweep
 
 
 def test_no_sweep_is_one_unlabelled_run():

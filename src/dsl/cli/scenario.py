@@ -11,7 +11,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
 
-from dsl._presets import resolve_preset
+from dsl.cli.presets import resolve_preset
 from dsl.core.config.loader import load_yaml
 from dsl.core.config.schema import ScenarioConfig, parse_config
 

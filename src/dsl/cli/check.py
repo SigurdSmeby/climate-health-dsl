@@ -15,12 +15,12 @@ from pathlib import Path
 
 import pandas as pd
 
-from dsl._chap import ask, load_models
-from dsl._run import _SWEEP_INDEX_NAME, _run_once, _run_sweep
-from dsl._scenario import _load_scenario_dict
-from dsl._sweep import has_sweep
+from dsl.cli.chap import ask, load_models
+from dsl.cli.run import _SWEEP_INDEX_NAME, _run_once, _run_sweep
+from dsl.cli.scenario import _load_scenario_dict
+from dsl.cli.sweep import has_sweep
 
-# Below this a probe's truth counts as flat; the same limit as in _chap.py.
+# Below this a probe's truth counts as flat; the same limit as in chap.py.
 _FLAT = 0.01
 
 
@@ -141,7 +141,7 @@ def test(args: argparse.Namespace) -> int:
 
     Args:
         args: Parsed CLI args (scenario, out_dir, discard_answers and the
-            options from ``_chap.add_arguments``).
+            options from ``chap.add_arguments``).
 
     Returns:
         Exit code: 0 if every model answered, 1 otherwise.

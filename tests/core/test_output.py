@@ -55,7 +55,7 @@ def test_a_symlinked_metadata_names_the_folder_the_user_pointed_at(tmp_path):
     after the link's TARGET rather than the folder actually given."""
     import os
 
-    from dsl._output import _run_name
+    from dsl.cli.output import _run_name
 
     real = tmp_path / "real"
     real.mkdir()

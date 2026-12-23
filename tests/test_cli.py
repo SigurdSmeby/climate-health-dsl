@@ -7,9 +7,9 @@ import pandas as pd
 import pytest
 import yaml
 
-from dsl._run import _prompt_continue, _run_once, _scenario_runs
-from dsl._watch import _changed, _inject_reload, _serve
-from dsl.cli import main
+from dsl.cli.main import main
+from dsl.cli.run import _prompt_continue, _run_once, _scenario_runs
+from dsl.cli.watch import _changed, _inject_reload, _serve
 from tests.conftest import scenario_dict as base_scenario
 from tests.conftest import write_csv
 
@@ -519,7 +519,7 @@ def test_a_plot_that_cannot_be_written_does_not_lose_the_run(tmp_path, capsys):
     whatever that failure happens to be. The data is already written and
     valid at that point, so throwing it away — and ending a --watch session
     with a traceback — is the wrong answer on a machine with no chrome."""
-    import dsl._run as run_module
+    import dsl.cli.run as run_module
 
     path = write_scenario(tmp_path, base_scenario())
     out = tmp_path / "out"
@@ -547,8 +547,8 @@ def test_reproducing_from_metadata_finds_the_run_it_came_from(tmp_path):
     """_resolve_out_dir uses a metadata.json's PARENT folder name, so the
     continue prompt has to look there too — on the file stem it searched for
     out/metadata and never offered the real run."""
-    from dsl._output import _resolve_out_dir
-    from dsl._run import _scenario_runs
+    from dsl.cli.output import _resolve_out_dir
+    from dsl.cli.run import _scenario_runs
 
     monkey = tmp_path / "out" / "myrun"
     monkey.mkdir(parents=True)
@@ -681,7 +681,7 @@ def test_a_failed_step_still_leaves_a_self_describing_folder(tmp_path):
     """metadata.json is written with the data, not after the fold report.
     The report re-runs the generators and can fail on its own, and a CSV
     with no sidecar is a dataset that cannot say what made it."""
-    import dsl._run as run_module
+    import dsl.cli.run as run_module
 
     path = write_scenario(tmp_path, base_scenario())
     out = tmp_path / "out"
@@ -720,7 +720,7 @@ def test_a_failed_plot_removes_the_previous_one(tmp_path, capsys):
     """Under --watch the browser reloads plot.html after every run, so a
     plot left from an earlier save would be served as if it described the
     data just written."""
-    import dsl._run as run_module
+    import dsl.cli.run as run_module
 
     path = write_scenario(tmp_path, base_scenario())
     out = tmp_path / "out"
@@ -746,7 +746,7 @@ def test_the_reload_script_goes_after_the_last_body(tmp_path):
     """plotly's own output can embed a </body> earlier in the document, and
     a script spliced in before the real end may not run. rfind returns -1
     when there is none, which would splice it before the final character."""
-    from dsl._watch import _inject_reload
+    from dsl.cli.watch import _inject_reload
 
     page = tmp_path / "plot.html"
     page.write_text("<html><body>a</body><div>x</div><body>b</body></html>")
@@ -764,7 +764,7 @@ def test_a_bare_metadata_path_names_the_run_it_came_from(tmp_path, monkeypatch):
     """`dsl run metadata.json` from inside the run folder gives a bare
     filename, whose .parent.name is "" — which named the output out/
     rather than out/<run>."""
-    from dsl._output import _resolve_out_dir
+    from dsl.cli.output import _resolve_out_dir
 
     run_dir = tmp_path / "myrun"
     run_dir.mkdir()
@@ -777,7 +777,7 @@ def test_the_watch_loop_does_not_re_run_without_a_save(tmp_path):
     """The loop seeded last_mtime with float st_mtime while _changed
     compares nanoseconds, so the two never matched and --watch re-ran once
     at startup with nothing changed."""
-    from dsl._watch import _changed
+    from dsl.cli.watch import _changed
 
     path = write_scenario(tmp_path, base_scenario())
     # Seeded exactly as _watch_loop seeds it.
@@ -788,7 +788,7 @@ def test_the_watch_loop_does_not_re_run_without_a_save(tmp_path):
 def test_a_failed_step_does_not_leave_the_old_plot(tmp_path):
     """Clearing plot.* after the data and report steps was not enough: a
     report that fails still leaves the previous picture beside new data."""
-    import dsl._run as run_module
+    import dsl.cli.run as run_module
 
     path = write_scenario(tmp_path, base_scenario())
     out = tmp_path / "out"
@@ -815,7 +815,7 @@ def test_any_failure_is_reported_rather_than_raised(tmp_path, capsys, exc):
     callers depend on it: --watch keeps going so the author can fix the
     scenario and save again. Enumerating the types meant each new one ended
     a watch session with a traceback until someone hit it."""
-    import dsl._run as run_module
+    import dsl.cli.run as run_module
 
     path = write_scenario(tmp_path, base_scenario())
     original = run_module.write_report
@@ -839,7 +839,7 @@ def test_the_first_mtime_read_tolerates_a_missing_file(tmp_path):
     moment. _changed already tolerates that, but the watch loop's opening
     stat sat outside its handlers and would traceback. Checked through the
     same helper the loop uses, since _watch_loop itself never returns."""
-    import dsl._watch as watch_module
+    import dsl.cli.watch as watch_module
 
     source = inspect.getsource(watch_module._watch_loop)
     assert "except FileNotFoundError" in source, "the opening stat is unguarded"
@@ -870,8 +870,8 @@ def test_a_users_own_plot_files_are_not_deleted(tmp_path, monkeypatch):
 def test_the_plot_names_cover_every_accepted_format(tmp_path):
     """The hand-written list had fallen behind on jpg and jpeg, so those
     were neither cleared as stale nor protected in a run folder."""
-    from dsl._output import _PLOT_FORMATS
-    from dsl._run import _PLOT_NAMES
+    from dsl.cli.output import _PLOT_FORMATS
+    from dsl.cli.run import _PLOT_NAMES
 
     for fmt in _PLOT_FORMATS:
         assert f"plot.{fmt}" in _PLOT_NAMES, fmt

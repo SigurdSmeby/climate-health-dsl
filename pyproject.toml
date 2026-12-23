@@ -22,7 +22,7 @@ dev = [
 ]
 
 [project.scripts]
-dsl = "dsl.cli:main"
+dsl = "dsl.cli.main:main"
 
 [build-system]
 requires = ["hatchling"]

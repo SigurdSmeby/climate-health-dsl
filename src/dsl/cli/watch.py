@@ -6,7 +6,7 @@ import time
 import webbrowser
 from pathlib import Path
 
-from dsl._run import _run_once
+from dsl.cli.run import _run_once
 
 
 def _changed(path: str, last_mtime: float) -> tuple[bool, float]:

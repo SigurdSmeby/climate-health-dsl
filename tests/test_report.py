@@ -5,9 +5,9 @@ import re
 import pytest
 import yaml
 
-from dsl._chap import collect, summarise
-from dsl._report import write_results_page
-from dsl.cli import main
+from dsl.cli.chap import collect, summarise
+from dsl.cli.main import main
+from dsl.cli.report import write_results_page
 
 
 def _data(page):

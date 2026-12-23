@@ -257,7 +257,7 @@ def test_count_with_at_fires_at_those_periods_plus_count_more():
 
 
 def test_two_ratio_sweeps_are_named_by_what_they_belong_to():
-    from dsl._sweep import expand_sweeps
+    from dsl.cli.sweep import expand_sweeps
 
     data = _effect_scenario({"sweep": [1, 3]})
     data["events"]["topp"] = {"at": [5]}

@@ -13,23 +13,23 @@ exit code BEFORE anything is generated; warnings are printed to stderr
 (prefixed ``warning:``) and the run proceeds.
 
 The implementation is split across a few internal modules:
-``_scenario.py`` (load/parse/validate), ``_run.py`` (execute: once,
-sweeps), ``_watch.py`` (run again on save), ``_check.py`` (check and test),
-``_chap.py`` (ask models), and ``_output.py`` (output directory + starter
+``scenario.py`` (load/parse/validate), ``run.py`` (execute: once,
+sweeps), ``watch.py`` (run again on save), ``check.py`` (check and test),
+``chap.py`` (ask models), and ``output.py`` (output directory + starter
 template). This file owns only argument parsing and dispatch.
 """
 import argparse
 import sys
 from pathlib import Path
 
-from dsl._chap import add_arguments
-from dsl._check import check, test
-from dsl._output import _PLOT_FORMATS, _resolve_out_dir, _write_starter
-from dsl._presets import available
-from dsl._run import _prompt_continue, _run_once, _run_sweep
-from dsl._scenario import _load_scenario_dict
-from dsl._sweep import has_sweep
-from dsl._watch import _watch_loop
+from dsl.cli.chap import add_arguments
+from dsl.cli.check import check, test
+from dsl.cli.output import _PLOT_FORMATS, _resolve_out_dir, _write_starter
+from dsl.cli.presets import available
+from dsl.cli.run import _prompt_continue, _run_once, _run_sweep
+from dsl.cli.scenario import _load_scenario_dict
+from dsl.cli.sweep import has_sweep
+from dsl.cli.watch import _watch_loop
 
 
 def _positive_int(text: str) -> int:
@@ -280,7 +280,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
 
-# Allows `python -m dsl.cli` / `python src/dsl/cli.py` during development;
+# Allows `python -m dsl.cli.main` during development;
 # the installed `dsl` command calls main() via the pyproject entry point.
 if __name__ == "__main__":
     sys.exit(main())
