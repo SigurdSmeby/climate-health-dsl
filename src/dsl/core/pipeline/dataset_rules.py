@@ -291,7 +291,9 @@ def _check_values(df: pd.DataFrame, counts: list[str]) -> list[str]:
         if not pd.api.types.is_numeric_dtype(df[column]):
             findings.append(f"covariate '{column}' is not numeric.")
             continue
-        if _has_gap_after_warmup(df, column):
+        if df[column].isna().all():
+            findings.append(f"covariate '{column}' contains no values at all (all NaN).")
+        elif _has_gap_after_warmup(df, column):
             findings.append(
                 f"covariate '{column}' contains NaN values after its opening "
                 f"periods; driver columns must be complete."

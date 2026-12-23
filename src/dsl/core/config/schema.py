@@ -480,6 +480,7 @@ class ScenarioConfig(BaseModel):
         self._check_series_names(defined)
         self._check_dependencies(defined)
         self._check_acyclic()
+        self._check_warmup()
         self._check_events()
         self._check_split()
         self._resolve_per_fold_events()
@@ -654,6 +655,39 @@ class ScenarioConfig(BaseModel):
                         f"{dep.lag} plus lag added by its transforms), but "
                         f"n_total is {self.n_total}; every value would be NaN."
                     )
+
+    def warmup(self) -> dict[str, int]:
+        """How many opening periods of each series are blank.
+
+        Lags add up along a chain: rain -> dam (3) -> disease (2) leaves the
+        first 5 periods of disease without a value.
+        """
+        by_name = {spec.name: spec for spec in self.series}
+        blank: dict[str, int] = {}
+        for name in self.series_order():
+            blank[name] = max(
+                (
+                    blank[dep.series] + dep.lag + _transform_lag(dep.transforms)
+                    for dep in by_name[name].depends_on
+                    if dep.weight != 0
+                ),
+                default=0,
+            )
+        return blank
+
+    def _check_warmup(self) -> None:
+        """Check that lags along a chain leave every series some values.
+
+        Errors Caught (raised to caller):
+            ValueError: If a series would be blank in every period.
+        """
+        for name, blank in self.warmup().items():
+            if blank >= self.n_total:
+                raise ValueError(
+                    f"series '{name}' has no values: the lags on the way to "
+                    f"it add up to {blank} periods, and n_total is "
+                    f"{self.n_total}. Use shorter lags or a larger n_total."
+                )
 
     def _resolve_per_fold_events(self) -> None:
         """Turn each ``per_fold`` event into the periods it fires at.

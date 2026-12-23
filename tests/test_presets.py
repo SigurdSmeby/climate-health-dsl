@@ -113,10 +113,24 @@ def test_merging_does_not_mutate_either_input():
     assert over["series"][0]["params"] == {"a": 2}
 
 
-def test_an_explicit_null_in_the_scenario_wins_over_a_preset_value():
-    # `split: ~` is how a scenario turns a preset's block off; a dict merge
-    # that skipped None would make it impossible to override.
-    assert merge({"split": {"kind": "time"}}, {"split": None}) == {"split": None}
+def test_an_explicit_null_in_the_scenario_removes_a_preset_block():
+    # `split: ~` is how a scenario turns a preset's block off. The schema
+    # accepts None for few blocks (not `events:`), so the key goes away.
+    assert merge({"split": {"kind": "time"}, "events": {"storm": {}}, "seed": 1},
+                 {"split": None, "events": None, "seed": None}) == {"seed": None}
+
+
+def test_the_same_parent_twice_keeps_both():
+    base = [{"series": "rain", "lag": 2, "weight": 1.0}, {"series": "heat", "lag": 1}]
+    over = [{"series": "rain", "lag": 1}, {"series": "rain", "lag": 3, "weight": 0.5}]
+    assert merge({"depends_on": base}, {"depends_on": over})["depends_on"] == [
+        {"series": "rain", "lag": 1, "weight": 1.0}, {"series": "heat", "lag": 1},
+        {"series": "rain", "lag": 3, "weight": 0.5}]
+
+
+def test_an_empty_list_empties_the_presets():
+    base = {"depends_on": [{"series": "rain", "lag": 2}]}
+    assert merge(base, {"depends_on": []}) == {"depends_on": []}
 
 
 # --- Resolution: finding the preset and reporting what went wrong. ----------

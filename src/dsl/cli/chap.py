@@ -90,7 +90,9 @@ def question(probe_dir: Path, model: dict) -> dict:
     for world in "AB":
         data.update((probe_dir / world / "data.csv").read_bytes())
     asked = json.loads((probe_dir / "probe.json").read_text())["horizon"]
-    return {"config": model.get("config"), "noise_columns": model.get("noise_columns"),
+    # Several columns used to get the same noise; answers from then do not hold.
+    fixed = {"noise": "one draw per column"} if len(model.get("noise_columns") or {}) > 1 else {}
+    return {"config": model.get("config"), "noise_columns": model.get("noise_columns"), **fixed,
             "horizon": min(asked, model.get("max_horizon", asked)),
             "model_path": model_path(model), "model_code": model.get("code"),
             "data": data.hexdigest()}
@@ -119,9 +121,10 @@ def forecast(model: dict, csv: Path, drop: int, horizon: int, work: Path) -> dic
     work.mkdir(parents=True)
     df = pd.read_csv(csv)
     df = df[df.groupby("location").cumcount(ascending=False) >= drop]
+    # Same seed for A and B, so the columns cannot explain a difference.
+    noise = np.random.default_rng(0)
     for column, mean in (model.get("noise_columns") or {}).items():
-        # Same seed for A and B, so the column cannot explain a difference.
-        df[column] = mean + np.random.default_rng(0).normal(0, 1, len(df))
+        df[column] = mean + noise.normal(0, 1, len(df))
     df.to_csv(work / "data.csv", index=False)
     (work / "config.yaml").write_text(yaml.safe_dump(model.get("config") or {"user_option_values": {}}))
     result = subprocess.run(
@@ -213,6 +216,16 @@ def run_all(jobs: list, par: int) -> int:
     return len(failed)
 
 
+# Columns of the two CSVs. A swept field with one of these names, such as a
+# probe's `horizon`, is written as `swept_horizon`.
+_COLUMNS = {"dataset", "probe", "model", "series", "location", "horizon", "forecast_A",
+            "forecast_B", "truth_A", "truth_B", "log_reported", "log_truth", "reported",
+            "truth", "capture", "largest_reported"}
+
+# The column CHAP models forecast.
+_TARGET = "disease_cases"
+
+
 def collect(data: Path, models: dict) -> pd.DataFrame:
     """Every saved answer next to its truth and its sweep values, one row per horizon.
 
@@ -220,13 +233,16 @@ def collect(data: Path, models: dict) -> pd.DataFrame:
     that ``models`` shows to be outdated is left out.
     """
     index = data / "sweep.json"
-    params = {r["dir"]: {**r["params"], "seed": r["seed"]}
+    params = {r["dir"]: {**{f"swept_{k}" if k in _COLUMNS else k: v
+                            for k, v in r["params"].items()}, "seed": r["seed"]}
               for r in json.loads(index.read_text())["runs"]} if index.exists() else {}
     rows = []
     for probe_file in sorted(data.glob("**/probes/*/probe.json")):
         probe_dir = probe_file.parent
         dataset = probe_dir.parent.parent.relative_to(data).as_posix()
         truth = json.loads(probe_file.read_text())["truth"]
+        # With two diseases, the forecast answers for the target only.
+        truth = {_TARGET: truth[_TARGET]} if _TARGET in truth else truth
         for cached in sorted(probe_dir.glob("results/*.json")):
             name = cached.stem
             if name in models and outdated(probe_dir, name, models[name]):

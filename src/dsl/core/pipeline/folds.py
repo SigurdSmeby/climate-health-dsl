@@ -77,6 +77,10 @@ def build_report(config: ScenarioConfig, df: pd.DataFrame) -> dict | None:
     count_columns = [spec.name for spec in config.series if spec.counts]
     # Once per report rather than once per feature per fold per side.
     collisions = _collisions(events)
+    shared = {
+        (event["series"], _kind_label(event, collisions))
+        for event in events if _is_shared(event)
+    }
 
     entries = []
     for fold in folds:
@@ -91,7 +95,7 @@ def build_report(config: ScenarioConfig, df: pd.DataFrame) -> dict | None:
                 count_columns, collisions,
             ),
         }
-        entry["summary"] = _summary(entry)
+        entry["summary"] = _summary(entry, shared)
         entries.append(entry)
 
     report = {
@@ -100,7 +104,12 @@ def build_report(config: ScenarioConfig, df: pd.DataFrame) -> dict | None:
             "k": len(folds),
             "scheme": config.split.scheme,
         },
-        "total_events": len(events),
+        # A delayed event is reported once per location it lands in.
+        "total_events": len({
+            (event["series"], event["kind"], event["cause_index"])
+            if "cause_index" in event else position
+            for position, event in enumerate(events)
+        }),
         "folds": entries,
         "warnings": _warnings(entries, events),
     }
@@ -273,7 +282,16 @@ def _periods(entry: "dict | None", limit: int = 4) -> str:
     return ", ".join(periods[:limit]) + f", +{len(periods) - limit} more"
 
 
-def _summary(fold: dict) -> dict[str, dict[str, int]]:
+def _is_shared(event: dict) -> bool:
+    """Is this a scenario event, which strikes every location at once?
+
+    One with a ``delay`` names the location it lands in and the period that
+    caused it; a generator's own feature names only the location.
+    """
+    return event["location"] is None or "cause_index" in event
+
+
+def _summary(fold: dict, shared: set[tuple[str, str]]) -> dict[str, dict[str, int]]:
     """Total each feature KIND across the series it touched.
 
     One row per fold answers "does this fold test everything I planted?",
@@ -282,6 +300,7 @@ def _summary(fold: dict) -> dict[str, dict[str, int]]:
 
     Args:
         fold: A fold entry with its "train" and "test" summaries.
+        shared: The (series, kind) pairs that are scenario events.
 
     Returns:
         kind -> {"train": n, "test": n}, empty when nothing was planted.
@@ -296,10 +315,9 @@ def _summary(fold: dict) -> dict[str, dict[str, int]]:
         lambda: {"train": 0, "test": 0}
     )
     for side in ("train", "test"):
-        for kinds in fold[side]["events"].values():
+        for series, kinds in fold[side]["events"].items():
             for kind, entry in kinds.items():
-                regional = not entry["locations"]
-                if not regional:
+                if (series, kind) not in shared:
                     # A generator draws per location, so each is its own
                     # feature: a yearly peak in two provinces is two.
                     buckets[(kind, False)][side] += entry["count"]
@@ -365,6 +383,11 @@ def _side(
     places: dict[str, dict[str, set[str]]] = defaultdict(
         lambda: defaultdict(set)
     )
+    # The firings behind a delayed event: one storm that lands in four places
+    # is one storm.
+    causes: dict[str, dict[str, set[int]]] = defaultdict(
+        lambda: defaultdict(set)
+    )
     for event in events:
         # A scenario event is regional (location None), so it counts once
         # wherever its periods fall; a generator's feature belongs to the
@@ -387,6 +410,8 @@ def _side(
             counted[event["series"]][kind].append(labels[here])
             if event["location"] is not None:
                 places[event["series"]][kind].add(event["location"])
+            if "cause_index" in event:
+                causes[event["series"]][kind].add(event["cause_index"])
 
     return {
         "rows": len(rows),
@@ -399,8 +424,10 @@ def _side(
         "events": {
             series: {
                 kind: {
-                    "count": len(periods),
-                    "periods": sorted(periods),
+                    "count": len(causes[series][kind]) or len(periods),
+                    "periods": sorted(
+                        set(periods) if causes[series][kind] else periods
+                    ),
                     "locations": sorted(places[series][kind]),
                 }
                 for kind, periods in kinds.items()
@@ -430,7 +457,7 @@ def _collisions(events: list[dict]) -> set[tuple[str, str]]:
     """
     origins: dict[tuple[str, str], set[bool]] = defaultdict(set)
     for event in events:
-        origins[(event["series"], event["kind"])].add(event["location"] is None)
+        origins[(event["series"], event["kind"])].add(_is_shared(event))
     return {key for key, seen in origins.items() if len(seen) > 1}
 
 
@@ -447,7 +474,7 @@ def _kind_label(event: dict, collisions: set[tuple[str, str]]) -> str:
     kind = event["kind"]
     if (event["series"], kind) not in collisions:
         return kind
-    return f"{kind} (event)" if event["location"] is None else f"{kind} (generator)"
+    return f"{kind} (event)" if _is_shared(event) else f"{kind} (generator)"
 
 
 def _warnings(entries: list[dict], events: list[dict]) -> list[str]:

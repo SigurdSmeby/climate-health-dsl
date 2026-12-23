@@ -309,3 +309,8 @@ def test_a_scenario_with_no_count_series_is_not_told_it_is_missing_one():
         }
     )
     assert not any("required" in f for f in check_dataset(df, []))
+
+
+def test_an_empty_climate_column_is_flagged():
+    findings = check_dataset(valid_frame().assign(rainfall=np.nan))
+    assert any("'rainfall' contains no values at all" in f for f in findings)

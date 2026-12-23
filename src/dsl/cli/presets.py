@@ -14,6 +14,7 @@ therefore merged per entry, matched on the key that identifies them.
 """
 import copy
 import difflib
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +46,21 @@ def _identity(entry: Any) -> str | None:
     return None
 
 
+def _identities(entries: list) -> list[tuple[str, int] | None]:
+    """Each entry's identity and which occurrence of it this is.
+
+    The same parent may be listed twice (rain at lag 1 and at lag 3): the
+    first matches the preset's first, the second its second, if it has one.
+    """
+    seen = Counter()
+    found = []
+    for entry in entries:
+        name = _identity(entry)
+        found.append(None if name is None else (name, seen[name]))
+        seen[name] += 1
+    return found
+
+
 def _merge_lists(base: list, over: list) -> list:
     """Merge two lists entry by entry when their entries are identifiable.
 
@@ -55,9 +71,13 @@ def _merge_lists(base: list, over: list) -> list:
     no name) is replaced by ``over`` — there is nothing to match on, and
     guessing by position would make a scenario's meaning depend on how the
     preset happened to order its entries.
+
+    An empty list empties the preset's: ``depends_on: []`` means none.
     """
-    base_ids = [_identity(entry) for entry in base]
-    over_ids = [_identity(entry) for entry in over]
+    if not over:
+        return []
+    base_ids = _identities(base)
+    over_ids = _identities(over)
     if None in base_ids or None in over_ids:
         return copy.deepcopy(over)
 
@@ -82,8 +102,8 @@ def merge(base: dict, over: dict) -> dict:
 
     Mappings merge key by key, lists of identifiable entries merge per
     entry (see ``_merge_lists``), and anything else in ``over`` replaces
-    what ``base`` had — including an explicit ``None``, which is how a
-    scenario turns a preset's block off.
+    what ``base`` had. An explicit ``None`` over a mapping or a list drops
+    it, which is how a scenario turns a preset's block off.
 
     Args:
         base: The preset's scenario dict.
@@ -99,6 +119,9 @@ def merge(base: dict, over: dict) -> dict:
             merged[key] = merge(current, value)
         elif isinstance(current, list) and isinstance(value, list):
             merged[key] = _merge_lists(current, value)
+        elif value is None and isinstance(current, (dict, list)):
+            # Dropped, not set to None: the schema takes None for few blocks.
+            del merged[key]
         else:
             merged[key] = copy.deepcopy(value)
     return merged

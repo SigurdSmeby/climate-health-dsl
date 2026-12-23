@@ -523,3 +523,23 @@ def test_a_sweep_at_the_limit_still_runs():
     assert len(expand_sweeps({
         "a": {SWEEP_KEY: {"from": 1, "to": 100}}, "b": {SWEEP_KEY: {"from": 1, "to": 100}},
     })) == 10_000
+
+
+def test_a_very_small_step_gives_every_value_once():
+    # 5e-05 has no decimal point to count, and was rounded to 4 decimals.
+    runs = expand_sweeps({"w": {SWEEP_KEY: {"from": 0.0001, "to": 0.0003, "step": 0.00005}}})
+    assert [cfg["w"] for _, cfg, _ in runs] == [0.0001, 0.00015, 0.0002, 0.00025, 0.0003]
+    assert len({label for label, _, _ in runs}) == 5
+
+
+def test_a_block_reused_with_a_yaml_alias_is_swept_in_each_place():
+    scenario = yaml.safe_load("""
+        series:
+          - { name: rain, params: &p { level: { sweep: [1, 2] } } }
+          - { name: heat, params: *p }
+    """)
+    runs = expand_sweeps(scenario)
+    assert len(runs) == 4
+    for _, cfg, values in runs:
+        rain, heat = (s["params"]["level"] for s in cfg["series"])
+        assert values == {"rain_level": rain, "heat_level": heat}

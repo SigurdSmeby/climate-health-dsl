@@ -7,6 +7,7 @@ What happens *after* is what differs: a plain series is written as-is, a count
 series goes on through the incidence model in ``emitters/counts.py``.
 """
 import inspect
+from collections import Counter
 
 import numpy as np
 
@@ -54,7 +55,12 @@ def build_signal(
 
     # A weight-0 parent is skipped rather than multiplied out, so its warm-up
     # NaNs don't blank rows it has no influence on.
+    seen = Counter()
     for dep in spec.depends_on:
+        # Counted before the skip, so weight 0 on one entry does not shift
+        # another's draws. The first keeps the key it always had.
+        again = (str(seen[dep.series]),) if seen[dep.series] else ()
+        seen[dep.series] += 1
         if dep.weight == 0:
             continue
         values = shift(parents[dep.series], dep.lag)
@@ -62,7 +68,7 @@ def build_signal(
             # Keyed by position as well as name: the same transform twice
             # on one parent must not draw the same numbers.
             values = _build_transform(tf.name, tf.params, spec.name).apply(
-                values, stream("transform", dep.series, tf.name, str(index))
+                values, stream("transform", dep.series, tf.name, str(index), *again)
             )
         signal = signal + dep.weight * (
             _standardize(values) if dep.standardize else values
