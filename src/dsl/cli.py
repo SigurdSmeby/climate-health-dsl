@@ -5,6 +5,8 @@ Usage:
     dsl run scenario.yaml -o out/
     dsl run scenario.yaml              # auto-named folder under out/
     dsl run out/foo/metadata.json      # reproduce a previous run
+    dsl check scenario.yaml            # what it would plant; writes nothing
+    dsl test scenario.yaml --models models.yaml   # generate, ask CHAP models
 
 Hard validation errors stop the run with a clear message and a non-zero
 exit code BEFORE anything is generated; warnings are printed to stderr
@@ -12,13 +14,15 @@ exit code BEFORE anything is generated; warnings are printed to stderr
 
 The implementation is split across a few internal modules:
 ``_scenario.py`` (load/parse/validate), ``_run.py`` (execute: once,
-sweeps, watch), and ``_output.py`` (output directory + starter
+sweeps, watch), ``_check.py`` (check and test), ``_chap.py`` (ask models), and ``_output.py`` (output directory + starter
 template). This file owns only argument parsing and dispatch.
 """
 import argparse
 import sys
 from pathlib import Path
 
+from dsl._chap import add_arguments
+from dsl._check import check, test
 from dsl._output import _PLOT_FORMATS, _resolve_out_dir, _write_starter
 from dsl._presets import available
 from dsl._run import _prompt_continue, _run_once, _run_sweep, _watch_loop
@@ -94,7 +98,6 @@ def main(argv: list[str] | None = None) -> int:
         prog="dsl",
         description="Generate a synthetic climate-health dataset from a YAML scenario.",
     )
-    # Subcommands ("run", "new") leave room for future verbs like "validate".
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     new_parser = subparsers.add_parser(
@@ -173,6 +176,32 @@ def main(argv: list[str] | None = None) -> int:
             "without it such a run is refused"
         ),
     )
+    check_parser = subparsers.add_parser(
+        "check", help="show what a scenario would plant, without writing data"
+    )
+    check_parser.add_argument("scenario", help="path to a scenario YAML file")
+
+    test_parser = subparsers.add_parser(
+        "test", help="generate the data, ask CHAP models the probes, print the scores"
+    )
+    test_parser.add_argument(
+        "scenario", help="a scenario YAML file, or a folder `dsl run` already wrote"
+    )
+    add_arguments(test_parser)
+    test_parser.add_argument(
+        "-o",
+        "--out-dir",
+        type=Path,
+        help=(
+            "directory to write into (default: out/<scenario name>/). Use the "
+            "same one again to continue an interrupted test."
+        ),
+    )
+    test_parser.add_argument(
+        "--discard-answers",
+        action="store_true",
+        help="generate even if it deletes saved model answers",
+    )
     args = parser.parse_args(argv)
 
     if args.command == "new":
@@ -181,6 +210,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "list":
         return _list_blocks()
 
+    if args.command == "check":
+        return check(args.scenario)
+
+    if args.command == "test":
+        return test(args)
 
     # Where to write. With no -o and no --new, offer to continue an existing run
     # rather than spawning out/<name>_1, _2, … An explicit -o always wins; --new

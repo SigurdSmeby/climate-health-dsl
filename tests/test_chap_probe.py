@@ -1,12 +1,13 @@
-"""How tools/chap_probe.py scores a model's answers against the planted truth."""
+"""How `dsl test` scores a model's answers against the planted truth."""
 import json
 
 import pandas as pd
 import pytest
 import yaml
 
-from tools import chap_probe
-from tools.chap_probe import summarise
+from dsl import _chap as chap_probe
+from dsl._chap import summarise, table
+from dsl.cli import main
 
 
 def _answer(dataset, reported, truth, probe="t"):
@@ -72,6 +73,7 @@ def folder(tmp_path, monkeypatch):
     monkeypatch.setattr(chap_probe, "forecast", forecast)
     monkeypatch.setattr(chap_probe, "run_all", run_all)
     monkeypatch.setattr(chap_probe.shutil, "which", lambda name: name)
+    monkeypatch.setattr(chap_probe.importlib.util, "find_spec", lambda name: name)
     monkeypatch.setattr(chap_probe, "_output", lambda *command: None)
     for name in ("one", "two", "bad"):
         (tmp_path / name).mkdir()
@@ -80,10 +82,9 @@ def folder(tmp_path, monkeypatch):
         models = {n: {"path": str(tmp_path / n), "config": {"n_lags": lags}}
                   for n in ("one", "two", "bad")}
         (tmp_path / "models.yaml").write_text(yaml.safe_dump(models))
-        monkeypatch.setattr("sys.argv", ["chap_probe", str(tmp_path / "data"), "--models",
-                                         str(tmp_path / "models.yaml"), "--only", only])
         calls.clear()
-        chap_probe.main()
+        assert main(["test", str(tmp_path / "data"), "--models",
+                     str(tmp_path / "models.yaml"), "--only", only]) == 0
         return len(calls), pd.read_csv(tmp_path / "data/probe_summary.csv").model.tolist()
 
     ask.probe = probe
@@ -135,3 +136,12 @@ def test_a_wrong_model_path_stops_before_any_run(folder, tmp_path):
     (tmp_path / "one").rmdir()
     with pytest.raises(SystemExit, match="no model at this path"):
         folder("one")
+
+
+def test_the_table_marks_controls_and_counts_only_planted_answers():
+    s = summarise(pd.concat([_answer("p1", [1, 3], [1, 3]).assign(ratio=3.0, seed=1),
+                             _answer("p2", [1, 1], [1, 3]).assign(ratio=3.0, seed=2),
+                             _answer("c1", [1, 2], [1, 1]).assign(ratio=1.0, seed=1)]))
+    control, planted = table(s).splitlines()[1:]
+    assert control.split() == ["m", "1.00", "1.00", "2.00", "2.00", "2.00", "-", "control", "1"]
+    assert planted.split() == ["m", "3.00", "3.00", "2.00", "1.00", "3.00", "50", "50%", "2"]

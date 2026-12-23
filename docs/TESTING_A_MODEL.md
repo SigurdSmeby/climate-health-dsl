@@ -24,6 +24,7 @@ the season and still be wrong about rain.
 
 - This repo installed (see the [README](../README.md)), with its environment
   active: `source .venv/bin/activate`.
+- The packages that read CHAP's answers: `uv pip install -e ".[chap]"`.
 - The `chap` command: check with `chap --version`. This guide was run with 2.6.0.
 - A CHAP model on disk: a folder with an `MLproject` file. The example uses
   `minimalist_configurable_model`, a small linear model.
@@ -94,65 +95,70 @@ To give the model an extra column from your scenario, name it in the config:
 The same model with other options is another entry with **another name**, such as
 `linear_6lags`. That is how you test a setting.
 
-## 3. Generate the data and look at it
+## 3. Check it before you spend time on models
 
 ```bash
-dsl run rain_test.yaml -o out/rain_test --plot
+dsl check rain_test.yaml
 ```
 
-This writes 10 datasets (5 seeds x 2 ratios). Open one `plot.html` before you
-spend time on models: are the storms there, and do cases rise after them?
+```
+10 datasets (5 seed x 2 ratio)
+ ratio probe                      planted
+   1.0 storm          no effect (control)
+   3.0 storm 3.00x cases, 3 periods after
+```
 
-## 4. Ask the model
+This writes nothing. It shows what each setting really plants, and gives the
+same errors and warnings as `dsl run`. Is there a control, and is the effect
+where you meant it to be?
+
+To look at the data itself, run `dsl run rain_test.yaml -o out/look --plot` and
+open a `plot.html`.
+
+## 4. Test the model
 
 ```bash
-uv run tools/chap_probe.py out/rain_test --models models.yaml --par 4
+dsl test rain_test.yaml --models models.yaml
 ```
 
-Run it from the repo root, or give the full path to the script. `--par` is how
-many model runs go at once. The example took 23 seconds with `--par 10` on a
-16-thread computer. Models that run in Docker are slower and need a lower number.
+This generates the data in `out/rain_test/`, runs the model on every dataset
+and prints the scores. `--par 8` runs 8 models at once (default 4). The example
+took 23 seconds with `--par 10` on a 16-thread computer. Models that run in
+Docker are slower and need a lower number.
 
-If it is interrupted, run the same command again. Finished answers are kept.
+If it is interrupted, run the same command again. Finished answers are kept. To
+test data you already have, give the folder instead of the scenario:
+`dsl test out/rain_test --models models.yaml`.
 
 ## 5. Read the result
 
-`out/rain_test/probe_summary.csv` has one row per dataset, probe, model and
-location. To summarise it, save this as `summary.py` and run `python summary.py`:
-
-```python
-import pandas as pd
-
-d = pd.read_csv("out/rain_test/probe_summary.csv")
-d["found"] = d.capture.between(50, 150)
-print(d.groupby(["model", "ratio"]).agg(
-    truth=("truth", "median"), reported=("reported", "median"),
-    lowest=("reported", "min"), highest=("reported", "max"),
-    capture=("capture", "median"), found=("found", "mean"), n=("found", "size")).round(2))
+```
+ ratio  model  truth  model says  lowest  highest capture   found  n
+  1.00 linear   1.00        0.97    0.91     1.13       - control  5
+  3.00 linear   3.00        2.92    2.75     3.29      97    100%  5
 ```
 
-The example gave:
-
-| ratio | truth | reported | lowest | highest | capture | found | n |
-|---|---|---|---|---|---|---|---|
-| 1.0 | 1.0 | 0.97 | 0.91 | 1.13 | – | – | 5 |
-| 3.0 | 3.0 | 2.92 | 2.75 | 3.29 | 97 | 1.0 | 5 |
+There is one row per setting and model. `truth`, `model says` and `capture` are
+medians over the repeats, and `n` is how many there are.
 
 - **truth**: how many times more cases the storm really gave.
-- **reported**: how many times more the model forecast.
+- **model says**: how many times more the model forecast. `lowest` and `highest`
+  are the single datasets furthest out.
 - **capture**: how much of the effect the model found. 100 is all of it, 0 is
   none, below 0 is the wrong direction, well above 100 is an overreaction.
 - **found**: the share of datasets with capture between 50 and 150. That
   range is a convention; pick your own and state it.
 
 **Read the control first.** It should report about 1.0. Here it does, so the
-model found the effect and did not invent one. `capture` is empty for a control,
-and `found` means nothing there (the script prints 0).
+model found the effect and did not invent one. A control has no `capture`, since
+there was nothing to find.
 
 Look at the spread too, not only the median. If single controls reach 1.5, then
 finding a 1.5x effect in one dataset proves little.
 
-For the forecast month by month, use `probe_results.csv`.
+Two files in the output folder hold the details: `probe_summary.csv` has one row
+per dataset (`model says` is called `reported` there), and `probe_results.csv`
+has the forecast month by month.
 
 ## What to test next
 

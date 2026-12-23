@@ -1,0 +1,90 @@
+"""`dsl check` and `dsl test`, with a stand-in for CHAP."""
+import json
+
+import pytest
+import yaml
+
+from dsl import _chap
+from dsl.cli import main
+
+
+def _scenario(folder, ratio=(1.0, 3.0), lag=2, horizon=4):
+    path = folder / "rain.yaml"
+    path.write_text(yaml.safe_dump({
+        "period": "monthly", "n_total": 40, "start_period": "2010-01",
+        "seed": {"sweep": [1, 2]}, "locations": {"a": {"population": 100000}},
+        "events": {"storm": {"at": [10, 30]}},
+        "series": [
+            {"name": "rainfall", "generate": "flat", "params": {"level": 0, "noise": 1},
+             "events": {"storm": {"add": 100}}},
+            {"name": "cases", "counts": {"median_rate": 0.01, "max_rate": 0.3},
+             "depends_on": [{"series": "rainfall", "lag": lag,
+                             "effect": {"ratio": {"sweep": list(ratio)}, "per": 100}}]}],
+        "probes": {"p": {"event": "storm", "at": 30, "horizon": horizon}}}))
+    return path
+
+
+def test_check_says_what_is_planted_and_writes_nothing(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert main(["check", str(_scenario(tmp_path))]) == 0
+    out = capsys.readouterr().out
+    assert "4 datasets (2 seed x 2 ratio)" in out
+    assert "no effect (control)" in out and "3.00x cases, 2 periods after" in out
+    assert "note: no control" not in out
+    assert [p.name for p in tmp_path.iterdir()] == ["rain.yaml"]
+
+
+def test_check_misses_a_control_and_passes_on_warnings_and_errors(tmp_path, capsys):
+    assert main(["check", str(_scenario(tmp_path, ratio=(2.0, 3.0)))]) == 0
+    assert "note: no control" in capsys.readouterr().out
+    assert main(["check", str(_scenario(tmp_path, lag=3, horizon=2))]) == 0
+    assert "forecast covers 1 to 2" in capsys.readouterr().err
+    assert main(["check", str(_scenario(tmp_path, ratio=(1.0, 90.0)))]) == 1
+    assert "error:" in capsys.readouterr().err
+    assert main(["check", str(tmp_path / "nope.yaml")]) == 1
+
+
+@pytest.fixture
+def chap(tmp_path, monkeypatch):
+    """A model that always says 2x in month 2, and a models.yaml naming it."""
+    calls = []
+
+    def forecast(model, csv, drop, horizon, work):
+        calls.append(csv)
+        return {"a": [100.0, 200.0 if csv.parent.name == "A" else 100.0, 100.0, 100.0]}
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(_chap, "forecast", forecast)
+    monkeypatch.setattr(_chap, "run_all", lambda jobs, par: sum(
+        _chap._safe(job)[2].startswith("FAILED") for job in jobs))
+    monkeypatch.setattr(_chap.shutil, "which", lambda name: name)
+    monkeypatch.setattr(_chap.importlib.util, "find_spec", lambda name: name)
+    monkeypatch.setattr(_chap, "_output", lambda *command: None)
+    (tmp_path / "model").mkdir()
+    (tmp_path / "models.yaml").write_text(yaml.safe_dump({"m": {"path": str(tmp_path / "model")}}))
+    return calls
+
+
+def test_test_goes_from_scenario_to_table_and_picks_up_again(tmp_path, chap, capsys):
+    command = ["test", str(_scenario(tmp_path)), "--models", "models.yaml"]
+    assert main(command) == 0 and len(chap) == 8           # 4 datasets, A and B
+    out = capsys.readouterr().out
+    assert "control" in out and "2.00" in out
+    assert len(json.loads((tmp_path / "out/rain/sweep.json").read_text())["runs"]) == 4
+    assert main(command) == 0 and len(chap) == 8           # nothing asked again
+    assert main(["test", "out/rain", "--models", "models.yaml"]) == 0 and len(chap) == 8
+
+
+def test_test_refuses_before_generating_when_it_cannot_ask(tmp_path, chap):
+    (tmp_path / "models.yaml").write_text("m: { path: /nowhere }")
+    with pytest.raises(SystemExit, match="no model at this path"):
+        main(["test", str(_scenario(tmp_path)), "--models", "models.yaml"])
+    assert not (tmp_path / "out").exists()
+
+
+def test_test_will_not_replace_answers_to_a_changed_scenario(tmp_path, chap, capsys):
+    command = ["test", str(_scenario(tmp_path)), "--models", "models.yaml"]
+    assert main(command) == 0
+    _scenario(tmp_path, lag=1)
+    assert main(command) == 1 and len(chap) == 8
+    assert "--discard-answers" in capsys.readouterr().err

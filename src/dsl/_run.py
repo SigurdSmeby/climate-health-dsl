@@ -221,7 +221,7 @@ def _at_ceiling(config: ScenarioConfig) -> list[str]:
     ]
 
 
-# What tools/chap_probe.py writes beside the data: scores worked out from the
+# What `dsl test` writes beside the data: scores worked out from the
 # saved answers, which running it again rebuilds in seconds.
 _SCORE_NAMES = frozenset({"probe_results.csv", "probe_summary.csv"})
 
@@ -232,7 +232,7 @@ def _drop_scores(out_dir: Path) -> None:
     for path in old:
         path.unlink()
     if old:
-        print("Removed the old probe scores; run chap_probe.py again to rebuild them.")
+        print("Removed the old probe scores; run `dsl test` again to rebuild them.")
 
 
 def _would_lose(lost: list[Path], out_dir: Path) -> str:

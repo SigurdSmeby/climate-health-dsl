@@ -309,6 +309,8 @@ A new output type is one self-registering file — see the [how-to](HOW_TO.md).
 |---|---|
 | `dsl new [path]` | Write a commented starter scenario. `-f` overwrites. |
 | `dsl run <scenario>` | Generate from a scenario YAML, or reproduce from a `metadata.json`. |
+| `dsl check <scenario>` | Show how many datasets it makes and what each setting plants, with all errors and warnings. Writes nothing. |
+| `dsl test <scenario or folder>` | Generate the data, ask CHAP models every probe, print the scores. Needs `--models`; see [Probes](#probes-ask-a-model-what-one-event-did). |
 | `dsl list` | List the registered generators, transforms, emitters and presets. |
 
 ### `dsl run` options
@@ -513,13 +515,25 @@ already depends on what the probe takes away. A parent with
 also warns when the event reaches the cases only after the `horizon`, since
 such a probe looks exactly like a control.
 
-`tools/chap_probe.py` runs CHAP models on every probe in a run or sweep and
-scores the answers:
+`dsl test` runs CHAP models on every probe in a run or sweep and scores the
+answers. [Testing a CHAP model](TESTING_A_MODEL.md) walks through one:
 
 ```bash
-dsl run scenario.yaml --out data/
-uv run tools/chap_probe.py data/ --models models.yaml --par 8
+dsl test scenario.yaml --models models.yaml --par 8
 ```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--models FILE` | required | Which models to ask. |
+| `--only NAMES` | all | Comma-separated names from that file. |
+| `--par N` | 4 | Model runs at once. |
+| `-o`, `--out-dir DIR` | `out/<scenario name>/` | Where to write. The same folder every time, so a second run continues the first. |
+| `--score-at H` | where the truth moves most | Read every answer at this horizon. |
+| `--discard-answers` | off | Generate even if it deletes saved answers. |
+
+Given a folder that `dsl run` wrote, it asks about that data and generates
+nothing. It needs `uv pip install -e ".[chap]"`; without that,
+`uv run tools/chap_probe.py <folder> --models models.yaml` does the same.
 
 It writes `probe_results.csv` (one row per horizon) and `probe_summary.csv`
 with `capture`: how much of the planted effect the model forecast, over the
@@ -529,11 +543,12 @@ whole window. 100 is all of it, 0 is no reaction. With one affected month it is
 `reported` and `truth` are read at the horizon where the truth moves most. A
 control, where nothing was planted, is read at the horizon the sweep's planted
 runs use, so a false effect shows up there. If the sweep has none, pass
-`--score-at` with the horizon to read. See the script's docstring for `models.yaml`.
+`--score-at` with the horizon to read. [Describe the model](TESTING_A_MODEL.md#2-describe-the-model)
+explains `models.yaml`.
 
 **Saved answers.** Each answer is kept in `probes/<name>/results/<model>.json`,
 where `made_with` records the model's settings, its git commit, the CHAP version
-and a hash of the data. Running the script again reuses an answer only if the
+and a hash of the data. Running the test again reuses an answer only if the
 settings, model code and data are the same. A new CHAP version is recorded but
 does not by itself trigger a new run. The two CSVs cover every model with
 answers, also with `--only`.

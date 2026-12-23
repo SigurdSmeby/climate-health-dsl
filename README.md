@@ -30,6 +30,10 @@ uv run dsl run examples/minimal.yaml            # or run a bundled example
 the run byte-for-byte. Add `--watch` to re-run on every save with a
 live-reloading plot. `dsl list` shows the available building blocks.
 
+`dsl check` shows what a scenario plants without writing anything, and
+`dsl test` generates the data, asks your CHAP models about it and prints the
+scores: see [Testing a CHAP model](docs/TESTING_A_MODEL.md).
+
 ### Start from a preset
 
 A whole scenario you did not have to write. `preset:` loads one and your file
