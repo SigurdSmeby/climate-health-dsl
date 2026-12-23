@@ -34,6 +34,22 @@ def test_check_says_what_is_planted_and_writes_nothing(tmp_path, monkeypatch, ca
     assert [p.name for p in tmp_path.iterdir()] == ["rain.yaml"]
 
 
+def test_check_lists_the_links_of_a_scenario_without_probes(tmp_path, capsys):
+    path = _scenario(tmp_path)
+    data = yaml.safe_load(path.read_text())
+    del data["probes"]
+    data["series"].append({"name": "decoy", "generate": "flat"})
+    data["series"][1]["depends_on"] = [
+        {"series": "rainfall", "lag": {"sweep": [1, 2]}, "weight": 0.01},
+        {"series": "decoy", "weight": 0}]
+    path.write_text(yaml.safe_dump(data))
+    assert main(["check", str(path)]) == 0
+    out = capsys.readouterr().out
+    assert "rainfall -> cases, 1 or 2 periods later" in out
+    assert "storm -> rainfall, in the same period" in out
+    assert "decoy ->" not in out and "dsl new --template effect" in out
+
+
 def test_check_misses_a_control_and_passes_on_warnings_and_errors(tmp_path, capsys):
     assert main(["check", str(_scenario(tmp_path, ratio=(2.0, 3.0)))]) == 0
     assert "note: no control" in capsys.readouterr().out
