@@ -263,8 +263,9 @@ n_total: 240
 
 That is two climate drivers, two locations, a counted disease with planted
 lags, five expanding folds and a storm in every fold's test half — over 240
-periods instead of the preset's 120. `dsl list` names the three that ship
-(`minimal`, `climate`, `evaluation`).
+periods instead of the preset's 120. `dsl list` names all seven that
+ship. Four of them (`effect`, `delay`, `season`, `decoy`) are tests to ask a
+CHAP model: see [Testing a CHAP model](TESTING_A_MODEL.md).
 
 Overriding is per field, not per block, so this changes one parameter and
 keeps the rest of the preset's rainfall intact:

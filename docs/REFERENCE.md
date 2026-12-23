@@ -27,10 +27,11 @@ series:
   - name: rainfall
     generate: seasonal_spike
     params: { spike_height: 25 }
+    events: { storm: { add: 40 } }   # what the storm does to the rain
   - name: disease_cases
     counts: { median_rate: 0.1 }
     depends_on:
-      - { series: rainfall, lag: 2, weight: 1.5, standardize: true }
+      - { series: rainfall, lag: 2, weight: 0.03 }   # per mm of rain
 ```
 
 ## Scenario
