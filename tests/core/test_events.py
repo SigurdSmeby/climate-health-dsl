@@ -119,7 +119,7 @@ def test_effect_rejects_both_multiplier_and_add():
 
 
 def test_declared_event_nobody_uses_warns():
-    from dsl.core.config.schema import validate_scenario
+    from dsl.core.config.scenario_warnings import validate_scenario
 
     config = parse_config(
         _scenario({"storm": {"at": [3]}}, [_flat("rain")])
@@ -605,7 +605,7 @@ def test_a_per_fold_list_is_checked_against_its_own_fold():
 def test_multiplier_on_a_zero_series_is_warned_about():
     """Zero times anything is zero, so the event fires and leaves no trace —
     the dataset then contains none of the shock the scenario declares."""
-    from dsl.core.config.schema import validate_scenario
+    from dsl.core.config.scenario_warnings import validate_scenario
 
     config = parse_config(
         make_config_dict(
@@ -656,7 +656,7 @@ def test_multiplier_on_a_zero_series_is_warned_about():
 def test_a_series_that_can_move_is_not_warned_about():
     """The warning has to stay quiet where the multiplier does work, or it
     trains the reader to ignore it."""
-    from dsl.core.config.schema import validate_scenario
+    from dsl.core.config.scenario_warnings import validate_scenario
 
     for params in ({"level": 10.0, "noise": 0.0}, {"level": 0.0, "noise": 1.0}):
         config = parse_config(
@@ -705,7 +705,7 @@ def test_multiplier_on_a_counted_series_is_warned_about():
     """A count series' signal sits on the logit scale around zero, so
     scaling it moves cases DOWN wherever the signal is negative: a storm
     with multiplier 3 took one period from 3729 cases to 339."""
-    from dsl.core.config.schema import validate_scenario
+    from dsl.core.config.scenario_warnings import validate_scenario
 
     def built(effect, at):
         return parse_config(
@@ -750,7 +750,7 @@ def test_a_counted_series_with_its_own_base_is_warned_about():
     """The base is added unstandardized to the drivers' standardized
     contributions, so a large one pins the rate at its ceiling and the
     drivers barely move the counts."""
-    from dsl.core.config.schema import validate_scenario
+    from dsl.core.config.scenario_warnings import validate_scenario
 
     def built(**extra):
         spec = {
@@ -781,7 +781,7 @@ def test_a_harmless_count_base_is_not_warned_about():
     case range from 19,179 wide to 1,507, while a level of 0 changes
     nothing — and a warning that fires on the harmless case teaches the
     reader to ignore it."""
-    from dsl.core.config.schema import validate_scenario
+    from dsl.core.config.scenario_warnings import validate_scenario
 
     def built(level):
         return parse_config(

@@ -29,7 +29,8 @@ from dsl._scenario import (
     _parse_dict,
 )
 from dsl._sweep import expand_sweeps
-from dsl.core.config.schema import ScenarioConfig, validate_scenario
+from dsl.core.config.scenario_warnings import validate_scenario
+from dsl.core.config.schema import ScenarioConfig
 from dsl.core.pipeline.dataset_rules import check_dataset
 from dsl.core.pipeline.engine import run as run_engine
 from dsl.core.pipeline.folds import evaluation_boundary, write_report

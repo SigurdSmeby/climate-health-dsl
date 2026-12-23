@@ -158,7 +158,7 @@ def test_blocked_train_is_everything_outside_the_test_block():
 
 
 def test_blocked_scheme_warns_about_leaking_the_future():
-    from dsl.core.config.schema import validate_scenario
+    from dsl.core.config.scenario_warnings import validate_scenario
 
     config = parse_config(
         _scenario({"kind": "time", "k": 4, "scheme": "blocked"}, n_total=100)
@@ -167,7 +167,7 @@ def test_blocked_scheme_warns_about_leaking_the_future():
 
 
 def test_expanding_scheme_does_not_warn():
-    from dsl.core.config.schema import validate_scenario
+    from dsl.core.config.scenario_warnings import validate_scenario
 
     config = parse_config(_scenario({"kind": "time", "k": 4}, n_total=100))
     assert not any("leak" in w for w in validate_scenario(config))
@@ -242,7 +242,7 @@ def test_a_time_split_uses_every_location_on_both_sides():
 
 def test_a_lag_covering_the_first_train_split_warns():
     """Every training target would be warm-up NaN — nothing to learn from."""
-    from dsl.core.config.schema import validate_scenario
+    from dsl.core.config.scenario_warnings import validate_scenario
 
     data = _scenario({"kind": "time", "k": 5}, n_total=60)
     data["series"][2]["depends_on"][0]["lag"] = 11
@@ -250,7 +250,7 @@ def test_a_lag_covering_the_first_train_split_warns():
 
 
 def test_a_short_lag_does_not_warn():
-    from dsl.core.config.schema import validate_scenario
+    from dsl.core.config.scenario_warnings import validate_scenario
 
     data = _scenario({"kind": "time", "k": 5}, n_total=60)
     data["series"][2]["depends_on"][0]["lag"] = 1

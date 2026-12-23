@@ -522,7 +522,7 @@ def test_location_population_may_be_a_generator():
 
 
 def _warnings_for(generate: str, start: str = "2000-07") -> list[str]:
-    from dsl.core.config.schema import validate_scenario
+    from dsl.core.config.scenario_warnings import validate_scenario
 
     config = parse_config(
         {
@@ -602,7 +602,7 @@ def test_a_weight_zero_parent_does_not_count_towards_the_warm_up():
     Counting its lag made a decoy warn about folds it cannot affect."""
     import numpy as np
 
-    from dsl.core.config.schema import validate_scenario
+    from dsl.core.config.scenario_warnings import validate_scenario
     from dsl.core.pipeline.engine import run
 
     def built(weight):
