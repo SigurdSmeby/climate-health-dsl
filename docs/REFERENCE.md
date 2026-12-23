@@ -30,7 +30,7 @@ series:
   - name: disease_cases
     counts: { median_rate: 0.1 }
     depends_on:
-      - { series: rainfall, lag: 2, weight: 1.5 }
+      - { series: rainfall, lag: 2, weight: 1.5, standardize: true }
 ```
 
 ## Scenario
@@ -152,8 +152,8 @@ neither contributes nor blanks rows.
 
 ```yaml
 depends_on:
-  - { series: rainfall, lag: 1, weight: 0.6 }
-  - { series: rainfall, lag: 3, weight: 0.4 }
+  - { series: rainfall, lag: 1, weight: 0.6, standardize: true }
+  - { series: rainfall, lag: 3, weight: 0.4, standardize: true }
 ```
 
 That spreads the response over months 1 and 3 by hand.
@@ -274,6 +274,7 @@ planted instead of a plain weight.
 depends_on:
   - series: rainfall
     weight: 2.0
+    standardize: true
     transforms:
       - { name: threshold, params: { mode: hinge, threshold: 5.0 } }
 ```
@@ -400,6 +401,7 @@ series:
     depends_on:
       - series: rainfall
         lag: { sweep: { from: 1, to: 3 } }      # or a range; `to` is included
+        weight: 0.05                            # per mm, so a higher spike does more
 ```
 
 That is 3 x 3 = 9 runs:

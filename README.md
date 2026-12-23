@@ -54,6 +54,7 @@ depends_on:
   - series: rainfall
     lag: { sweep: [1, 2, 3] }
     weight: { sweep: { from: 0.2, to: 1.0, step: 0.2 } }
+    standardize: true
 ```
 
 Fifteen datasets in `out/study/lag_1__weight_0p2/`, …, each reproducible, plus

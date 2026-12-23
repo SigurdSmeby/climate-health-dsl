@@ -98,6 +98,7 @@ January, and the disease peak follows it.
       - series: rainfall
         lag: 2
         weight: 1.5
+        standardize: true
 ```
 
 A `counts:` block is what makes a series a disease signal: its values become
@@ -109,6 +110,11 @@ months after the rain, so a July rainfall peak shows up as a September peak in
 `disease_cases`. That offset is the whole point of the tool: a forecasting
 model claiming to have found a two-month lag can be checked against the two you
 wrote.
+
+`standardize: true` puts the rain on a common scale first, so `weight: 1.5`
+means 1.5 per standard deviation of rain. Leave it out and the weight is per
+millimetre: 25 mm times 1.5 pushes every wet month to `max_rate`, and the
+season disappears.
 
 **Try it:** change `lag` to `6` and save. The disease peak slides six months
 after the rainfall peak. The first six `disease_cases` go blank, because there
@@ -152,7 +158,7 @@ point the disease at it instead of at rainfall:
 
 ```yaml
     depends_on:
-      - { series: soil_moisture, lag: 1, weight: 2.0 }
+      - { series: soil_moisture, lag: 1, weight: 2.0, standardize: true }
 ```
 
 Rain now fills a moisture store that heat drains and that carries over month to
@@ -176,6 +182,7 @@ the `#` from the `transforms:` line under `depends_on`:
       - series: rainfall
         lag: 2
         weight: 1.5
+        standardize: true
         transforms: [{ name: threshold, params: { mode: hinge, threshold: 20 } }]
 ```
 
@@ -236,6 +243,7 @@ depends_on:
   - series: rainfall
     lag: { sweep: [1, 2, 3] }
     weight: { sweep: { from: 0.2, to: 1.0, step: 0.2 } }
+    standardize: true
 ```
 
 Fifteen datasets covering three lags at five effect strengths — enough to ask

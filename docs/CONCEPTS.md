@@ -21,12 +21,12 @@ series:
     generate: seasonal_spike
   - name: soil_moisture              # no generator: its parents give it shape
     depends_on:
-      - { series: rainfall, lag: 1, weight: 1.0 }
-      - { series: temperature, lag: 1, weight: -0.4 }
+      - { series: rainfall, lag: 1, weight: 1.0, standardize: true }
+      - { series: temperature, lag: 1, weight: -0.4, standardize: true }
   - name: disease_cases
     counts: {}
     depends_on:
-      - { series: soil_moisture, lag: 2 }
+      - { series: soil_moisture, lag: 2, standardize: true }
 ```
 
 `soil_moisture` is a real column in the output. The chain you planted is

@@ -9,7 +9,9 @@ import pytest
 import yaml
 
 from dsl._presets import PRESET_KEY, available, merge, resolve_preset
+from dsl._scenario import _load_and_parse
 from dsl.cli import main
+from dsl.core.pipeline.engine import run
 
 # --- The merge rule, in isolation. ------------------------------------------
 
@@ -367,3 +369,17 @@ def test_the_evaluation_preset_follows_the_fold_count(tmp_path, k):
     out = tmp_path / "out"
     assert main(["run", str(path), "-o", str(out)]) == 0
     assert len(list((out / "folds").glob("fold_*"))) == k
+
+
+@pytest.mark.parametrize("path", [
+    *(f"examples/{name}.yaml" for name in
+      ("minimal", "from_real_climate", "linked_series", "cross_validation")),
+    *(f"src/dsl/presets/{name}.yaml" for name in available()),
+])
+def test_a_bundled_scenario_is_not_stuck_at_its_ceiling(path):
+    """A raw weight on rainfall in mm pushes every period to max_rate: the
+    run succeeds, but the season and the lag it plants are gone."""
+    config = _load_and_parse(path)
+    df = run(config, expected=True)
+    ceiling = config.series[-1].counts.max_rate * df.population
+    assert (df.disease_cases > 0.95 * ceiling).mean() < 0.5

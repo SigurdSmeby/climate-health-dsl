@@ -23,3 +23,4 @@ series:
     depends_on:
       - series: rainfall
         lag: 2 # disease reacts two months after the rain
+        standardize: true # weigh rain by its own spread, not per mm
